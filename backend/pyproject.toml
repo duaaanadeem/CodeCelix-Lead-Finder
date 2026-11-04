@@ -1,0 +1,5 @@
+# Python project configuration, dependencies, and build settings
+[project]
+name = "codecelix-lead-finder-backend"
+version = "0.1.0"
+requires-python = ">=3.12"

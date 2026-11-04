@@ -1,0 +1,1 @@
+-- Initial seed data: country_niches matrix, initial admin limits, chatbot signatures. OWNER: Muhammad Ali
