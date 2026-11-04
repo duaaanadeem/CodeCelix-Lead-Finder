@@ -1,0 +1,78 @@
+"use client";
+
+import { Lead } from "@/types/lead";
+import FeedbackButtons from "./FeedbackButtons";
+import { X, Globe, CheckCircle2, XCircle, ExternalLink } from "lucide-react";
+
+interface Props {
+  lead: Lead;
+  onClose: () => void;
+}
+
+export default function EvidenceDrawer({ lead, onClose }: Props) {
+  return (
+    <div className="fixed inset-0 bg-black/40 flex justify-end z-50 backdrop-blur-sm" onClick={onClose}>
+      <div className="w-full max-w-md bg-white h-full shadow-2xl flex flex-col" onClick={(e) => e.stopPropagation()}>
+        
+        {/* Header */}
+        <div className="flex justify-between items-center p-5 border-b">
+          <h2 className="text-lg font-bold text-gray-900">Lead Details</h2>
+          <button onClick={onClose} className="text-gray-400 hover:text-gray-700 transition-colors"><X size={20} /></button>
+        </div>
+
+        {/* Scrollable Content */}
+        <div className="p-5 overflow-y-auto space-y-6 flex-1">
+          <div>
+            <h3 className="text-xl font-bold text-blue-700 mb-1">{lead.business_name}</h3>
+            <p className="text-sm text-gray-500 capitalize">{lead.niche.replace("_", " ").toLowerCase()}</p>
+          </div>
+
+          <div className="space-y-3">
+            <div className="flex items-center gap-2 text-sm">
+              <Globe size={16} className="text-gray-400" />
+              {lead.website.has_website ? (
+                <a href={lead.website.url!} target="_blank" className="text-blue-600 hover:underline">{lead.website.url}</a>
+              ) : (
+                <span className="text-gray-500">No website</span>
+              )}
+            </div>
+            <div className="flex items-center gap-2 text-sm">
+              <CheckCircle2 size={16} className="text-green-500" />
+              <span className="font-medium">WhatsApp:</span> <span className="text-gray-700">{lead.whatsapp.number}</span>
+            </div>
+            <div className="flex items-center gap-2 text-sm">
+              <XCircle size={16} className={lead.chatbot.value === "NO" ? "text-red-500" : "text-green-500"} />
+              <span className="font-medium">Chatbot:</span> <span className="text-gray-700">{lead.chatbot.value}</span>
+            </div>
+          </div>
+
+          <div>
+            <h4 className="text-sm font-semibold text-gray-700 mb-2 flex items-center gap-2">
+               Website Screenshot
+            </h4>
+            <div className="border rounded-lg overflow-hidden bg-gray-100 relative group cursor-pointer">
+              <img src="https://images.unsplash.com/photo-1560518883-ce09059eeffa?ixlib=rb-4.0.3&auto=format&fit=crop&w=800&q=80" alt="Screenshot" className="w-full h-40 object-cover opacity-90 group-hover:opacity-100 transition-opacity" />
+              <div className="absolute inset-0 bg-black/20 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
+                <span className="bg-white text-gray-800 px-3 py-1 rounded text-sm font-medium shadow-sm">Click to expand</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="bg-blue-50 p-4 rounded-lg border border-blue-100">
+            <h4 className="text-sm font-semibold text-blue-900 mb-2">Evidence</h4>
+            <p className="text-sm text-gray-700 mb-2">WhatsApp number found in:</p>
+            <a href={lead.whatsapp.source_url} target="_blank" className="inline-flex items-center gap-1 text-xs bg-blue-100 text-blue-700 px-2 py-1 rounded hover:bg-blue-200 transition-colors">
+              Footer Section <ExternalLink size={12} />
+            </a>
+            <p className="text-xs text-gray-500 mt-3 truncate">Source URL: {lead.whatsapp.source_url}</p>
+          </div>
+        </div>
+
+        {/* Footer */}
+        <div className="p-5 border-t bg-gray-50">
+          <FeedbackButtons leadId={lead.id} initialFeedback={lead.feedback ?? null} />
+        </div>
+      </div>
+    </div>
+  );
+}
