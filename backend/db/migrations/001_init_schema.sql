@@ -1,0 +1,1 @@
+-- Initial database schema (PostgreSQL 16) - tables, indexes, constraints, triggers. OWNER: Muhammad Ali

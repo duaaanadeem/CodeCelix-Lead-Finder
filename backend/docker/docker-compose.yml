@@ -1,0 +1,18 @@
+version: "3.8"
+services:
+  postgres:
+    image: postgres:16-alpine
+  redis:
+    image: redis:7-alpine
+  api:
+    build:
+      context: ..
+      dockerfile: docker/api.Dockerfile
+  worker-core:
+    build:
+      context: ..
+      dockerfile: docker/worker.Dockerfile
+  inspector:
+    build:
+      context: ..
+      dockerfile: docker/inspector.Dockerfile
