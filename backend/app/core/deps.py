@@ -5,7 +5,7 @@ OWNER: Muhammad Ali (Database & Auth)
 
 from typing import AsyncGenerator, Callable
 import asyncpg
-from fastapi import Depends, Header, HTTPException, status
+from fastapi import Depends, Header, Cookie, HTTPException, status
 import jwt
 from app.core.db import get_db_pool
 from app.core.security import decode_access_token
@@ -26,13 +26,20 @@ async def get_db() -> AsyncGenerator[asyncpg.Connection, None]:
 
 async def get_current_user(
     authorization: str | None = Header(default=None),
+    access_token_cookie: str | None = Cookie(default=None, alias="access_token"),
     conn: asyncpg.Connection = Depends(get_db),
 ) -> dict:
-    """Dependency that extracts, verifies JWT access token, and returns active user."""
-    if not authorization or not authorization.startswith("Bearer "):
-        raise UnauthorizedError("Missing or malformed Authorization header")
+    """Dependency that extracts, verifies JWT access token from Header or Cookie, and returns active user."""
+    token: str | None = None
 
-    token = authorization.split(" ", 1)[1]
+    if authorization and authorization.startswith("Bearer "):
+        token = authorization.split(" ", 1)[1]
+    elif access_token_cookie:
+        token = access_token_cookie
+
+    if not token:
+        raise UnauthorizedError("Missing or malformed Authorization header or access_token cookie")
+
     try:
         payload = decode_access_token(token)
     except jwt.ExpiredSignatureError:

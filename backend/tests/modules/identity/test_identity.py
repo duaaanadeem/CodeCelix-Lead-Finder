@@ -4,6 +4,7 @@ OWNER: Muhammad Ali (Database & Auth)
 """
 
 import pytest
+import httpx
 from app.core.security import (
     hash_password,
     verify_password,
@@ -14,6 +15,8 @@ from app.core.security import (
     decode_refresh_token,
 )
 from app.core.phone import normalize_e164, is_mobile
+from app.main import app
+from app.core.db import init_db_pool, close_db_pool
 
 
 def test_password_hashing():
@@ -66,3 +69,37 @@ def test_phone_normalization_and_mobile_check():
     # Invalid numbers
     assert normalize_e164("invalid", country_hint="AE") is None
     assert is_mobile("invalid", country_hint="AE") is False
+
+
+@pytest.mark.asyncio
+async def test_cookie_authentication_flow():
+    await init_db_pool()
+    try:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            # 1. Login with user created earlier
+            login_res = await client.post("/v1/auth/login", json={
+                "email": "ali@codecelix.com",
+                "password": "SuperPassword123!",
+            })
+            assert login_res.status_code == 200
+            # Check Set-Cookie headers
+            cookies = login_res.cookies
+            assert "access_token" in cookies
+            assert "refresh_token" in cookies
+
+            # 2. Access /v1/auth/me using ONLY cookies (NO Authorization header)
+            me_res = await client.get("/v1/auth/me")
+            assert me_res.status_code == 200
+            assert me_res.json()["email"] == "ali@codecelix.com"
+
+            # 3. Refresh using ONLY the cookie
+            ref_res = await client.post("/v1/auth/refresh")
+            assert ref_res.status_code == 200
+            assert "access_token" in ref_res.cookies
+            assert "refresh_token" in ref_res.cookies
+
+            # 4. Logout clears cookies
+            logout_res = await client.post("/v1/auth/logout")
+            assert logout_res.status_code == 200
+    finally:
+        await close_db_pool()
