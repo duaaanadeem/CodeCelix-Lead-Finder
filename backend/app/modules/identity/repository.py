@@ -1,1 +1,202 @@
-"""Database queries for users, auth_identities, refresh_tokens, user_action_tokens. OWNER: Ali."""
+"""Database queries for users, auth identities, and refresh tokens.
+
+OWNER: Muhammad Ali (Database & Auth)
+"""
+
+from datetime import datetime, timezone, timedelta
+from typing import Any
+import asyncpg
+
+
+async def get_user_by_email(conn: asyncpg.Connection, email: str) -> asyncpg.Record | None:
+    return await conn.fetchrow(
+        """
+        select id, email, password_hash, full_name, role, is_active,
+               email_verified_at, token_version, daily_lead_cap,
+               failed_login_count, locked_until, last_login_at, created_at
+        from users
+        where email = $1
+        """,
+        email,
+    )
+
+
+async def get_user_by_id(conn: asyncpg.Connection, user_id: str) -> asyncpg.Record | None:
+    return await conn.fetchrow(
+        """
+        select id, email, password_hash, full_name, role, is_active,
+               email_verified_at, token_version, daily_lead_cap,
+               failed_login_count, locked_until, last_login_at, created_at
+        from users
+        where id = $1
+        """,
+        user_id,
+    )
+
+
+async def create_user(
+    conn: asyncpg.Connection,
+    email: str,
+    password_hash: str,
+    full_name: str | None = None,
+    role: str = "user",
+) -> asyncpg.Record:
+    return await conn.fetchrow(
+        """
+        insert into users (email, password_hash, full_name, role)
+        values ($1, $2, $3, $4)
+        returning id, email, full_name, role, is_active, daily_lead_cap, created_at
+        """,
+        email,
+        password_hash,
+        full_name,
+        role,
+    )
+
+
+async def record_failed_login(
+    conn: asyncpg.Connection,
+    user_id: str,
+    max_failures: int = 5,
+    lockout_minutes: int = 15,
+) -> None:
+    """Increment failed login attempts; lock account if threshold exceeded."""
+    lock_until = datetime.now(timezone.utc) + timedelta(minutes=lockout_minutes)
+    await conn.execute(
+        """
+        update users
+        set failed_login_count = failed_login_count + 1,
+            locked_until = case
+                when failed_login_count + 1 >= $2 then $3
+                else locked_until
+            end
+        where id = $1
+        """,
+        user_id,
+        max_failures,
+        lock_until,
+    )
+
+
+async def reset_failed_logins(conn: asyncpg.Connection, user_id: str) -> None:
+    """Clear failed login count and update last login timestamp."""
+    await conn.execute(
+        """
+        update users
+        set failed_login_count = 0,
+            locked_until = null,
+            last_login_at = now()
+        where id = $1
+        """,
+        user_id,
+    )
+
+
+async def bump_token_version(conn: asyncpg.Connection, user_id: str) -> int:
+    """Increment token_version to immediately revoke all existing access tokens."""
+    return await conn.fetchval(
+        """
+        update users
+        set token_version = token_version + 1
+        where id = $1
+        returning token_version
+        """,
+        user_id,
+    )
+
+
+async def store_refresh_token(
+    conn: asyncpg.Connection,
+    token_id: str,
+    user_id: str,
+    family_id: str,
+    token_hash: str,
+    expires_at: datetime,
+) -> None:
+    await conn.execute(
+        """
+        insert into refresh_tokens (id, user_id, family_id, token_hash, expires_at)
+        values ($1, $2, $3, $4, $5)
+        """,
+        token_id,
+        user_id,
+        family_id,
+        token_hash,
+        expires_at,
+    )
+
+
+async def get_refresh_token_by_hash(conn: asyncpg.Connection, token_hash: str) -> asyncpg.Record | None:
+    return await conn.fetchrow(
+        """
+        select id, user_id, family_id, token_hash, issued_at, expires_at,
+               revoked_at, revoked_reason, replaced_by
+        from refresh_tokens
+        where token_hash = $1
+        """,
+        token_hash,
+    )
+
+
+async def rotate_refresh_token(
+    conn: asyncpg.Connection,
+    old_token_id: str,
+    new_token_id: str,
+    reason: str = "ROTATED",
+) -> None:
+    """Mark old refresh token as revoked and link replaced_by_id."""
+    await conn.execute(
+        """
+        update refresh_tokens
+        set revoked_at = now(),
+            revoked_reason = $2,
+            replaced_by = $3
+        where id = $1
+        """,
+        old_token_id,
+        reason,
+        new_token_id,
+    )
+
+
+async def revoke_refresh_family(
+    conn: asyncpg.Connection,
+    family_id: str,
+    reason: str = "REUSE_DETECTED",
+) -> None:
+    """Revoke all tokens in a family when reuse of a revoked token is detected."""
+    await conn.execute(
+        """
+        update refresh_tokens
+        set revoked_at = coalesce(revoked_at, now()),
+            revoked_reason = coalesce(revoked_reason, $2)
+        where family_id = $1
+        """,
+        family_id,
+        reason,
+    )
+
+
+async def update_user_daily_cap(conn: asyncpg.Connection, user_id: str, daily_cap: int | None) -> None:
+    await conn.execute(
+        """
+        update users
+        set daily_lead_cap = $2
+        where id = $1
+        """,
+        user_id,
+        daily_cap,
+    )
+
+
+async def list_users(conn: asyncpg.Connection, limit: int = 50, offset: int = 0) -> list[asyncpg.Record]:
+    return await conn.fetch(
+        """
+        select id, email, full_name, role, is_active, daily_lead_cap, created_at
+        from users
+        order by created_at desc
+        limit $1 offset $2
+        """,
+        limit,
+        offset,
+    )

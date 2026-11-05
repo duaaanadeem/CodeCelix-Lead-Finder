@@ -1,4 +1,71 @@
-"""FastAPI application entrypoint.
+"""FastAPI application factory and lifecycle coordinator.
 
-create_app(): lifespan (db connection pool, redis pool), exception handlers, and auto-mounting of routers.
+OWNER: Muhammad Ali (Database & Auth)
 """
+
+from contextlib import asynccontextmanager
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from app.core.config import settings
+from app.core.db import init_db_pool, close_db_pool, check_db_health
+from app.core.redis import close_redis
+from app.core.logging import setup_logging, logger
+from app.core.errors import AppError, app_error_handler
+from app.modules.identity import auth_router, admin_router
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Application startup and shutdown coordinator."""
+    setup_logging()
+    logger.info("Application starting up...", environment=settings.ENVIRONMENT)
+    await init_db_pool()
+    logger.info("Database connection pool initialized")
+    try:
+        yield
+    finally:
+        logger.info("Application shutting down...")
+        await close_db_pool()
+        await close_redis()
+        logger.info("All connections cleanly closed")
+
+
+def create_app() -> FastAPI:
+    """Build and configure the FastAPI application."""
+    app = FastAPI(
+        title="CodeCelix Lead Finder API",
+        version="0.1.0",
+        description="Backend API for discovering and qualifying leads with WhatsApp and chatbot detection.",
+        lifespan=lifespan,
+    )
+
+    # CORS configuration
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    # Register error handlers
+    app.add_exception_handler(AppError, app_error_handler)
+
+    # Health check endpoint
+    @app.get("/health", tags=["Health"])
+    async def health_check():
+        db_ok = await check_db_health()
+        return {
+            "status": "ok" if db_ok else "degraded",
+            "database": "connected" if db_ok else "disconnected",
+            "environment": settings.ENVIRONMENT,
+        }
+
+    # Mount domain routers
+    app.include_router(auth_router)
+    app.include_router(admin_router)
+
+    return app
+
+
+app = create_app()
