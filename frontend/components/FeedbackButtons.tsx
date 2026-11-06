@@ -34,8 +34,8 @@ export default function FeedbackButtons({ leadId, initialFeedback, onSubmit }: P
       if (!res.ok) throw new Error(`Feedback failed (${res.status})`);
       setSubmitted(type);
       onSubmit?.(type);
-    } catch (e: any) {
-      setError(e.message || "Feedback failed");
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "Feedback failed");
     } finally {
       setBusy(false);
     }
