@@ -1,9 +1,9 @@
 """PUBLIC API for business discovery module. OWNER: Muhammad Huzaifa Yousaf.
 
-Stage A exposes schemas, provider abstraction, the Google Places provider, and
-provider-selection/resilience primitives. Database persistence, fan-out,
-deduplication, event handlers, and the worker entrypoint are implemented in
-later stages.
+Stages A and B expose schemas, provider abstraction, the Google Places provider,
+provider-selection/resilience primitives, pure fan-out planning, and pure
+deduplication/suppression matching. Database persistence, event handlers, and
+the worker entrypoint are implemented in later stages.
 
 Exports are resolved lazily so importing pure modules (for example
 ``discovery.resilience``) does not require optional provider dependencies.
@@ -48,6 +48,35 @@ _EXPORTS: dict[str, tuple[str, str]] = {
     "RetryPolicy": (".resilience", "RetryPolicy"),
     "retry_async": (".resilience", "retry_async"),
     "with_timeout": (".resilience", "with_timeout"),
+    # Fan-out
+    "CityRecord": (".fanout", "CityRecord"),
+    "DiscoveryScope": (".fanout", "DiscoveryScope"),
+    "DistrictRecord": (".fanout", "DistrictRecord"),
+    "FanoutSettings": (".fanout", "FanoutSettings"),
+    "GOOGLE_PLACES_MAX_PAGE_SIZE": (".fanout", "GOOGLE_PLACES_MAX_PAGE_SIZE"),
+    "GOOGLE_PLACES_RESULT_CEILING": (".fanout", "GOOGLE_PLACES_RESULT_CEILING"),
+    "KeywordRecord": (".fanout", "KeywordRecord"),
+    "PageRequest": (".fanout", "PageRequest"),
+    "PlannedQuery": (".fanout", "PlannedQuery"),
+    "QueryCursor": (".fanout", "QueryCursor"),
+    "SUPPORTED_LANGUAGES": (".fanout", "SUPPORTED_LANGUAGES"),
+    "advance_cursor": (".fanout", "advance_cursor"),
+    "expand_queries": (".fanout", "expand_queries"),
+    "next_page_request": (".fanout", "next_page_request"),
+    "start_cursor": (".fanout", "start_cursor"),
+    # Deduplication
+    "CandidateLike": (".dedup", "CandidateLike"),
+    "DedupResult": (".dedup", "DedupResult"),
+    "ExistingBusiness": (".dedup", "ExistingBusiness"),
+    "KeyMatch": (".dedup", "KeyMatch"),
+    "MatchKind": (".dedup", "MatchKind"),
+    "SuppressionEntry": (".dedup", "SuppressionEntry"),
+    "SuppressionKind": (".dedup", "SuppressionKind"),
+    "SuppressionResult": (".dedup", "SuppressionResult"),
+    "match_candidate": (".dedup", "match_candidate"),
+    "match_suppression": (".dedup", "match_suppression"),
+    "suppression_hash": (".dedup", "suppression_hash"),
+    "suppression_key": (".dedup", "suppression_key"),
 }
 
 __all__ = list(_EXPORTS)

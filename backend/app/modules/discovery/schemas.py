@@ -13,8 +13,10 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from .normalization import (
     clean_http_url,
+    normalize_country_code,
     normalize_domain,
     normalize_e164,
+    normalize_niche_code,
     normalize_whitespace,
 )
 
@@ -47,8 +49,30 @@ class DiscoveryQuery(BaseModel):
             raise ValueError("text_query must not be empty")
         return normalized
 
+    @field_validator("country")
+    @classmethod
+    def _normalize_country(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = normalize_country_code(value)
+        if normalized is None:
+            raise ValueError("country must be a two-letter ISO code")
+        return normalized
+
+    @field_validator("niche")
+    @classmethod
+    def _normalize_niche(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = normalize_niche_code(value)
+        if normalized is None:
+            raise ValueError("niche must be an upper-case database code")
+        return normalized
+
     @model_validator(mode="after")
-    def _validate_location(self) -> "DiscoveryQuery":
+    def _validate_scope_and_location(self) -> "DiscoveryQuery":
+        if (self.country is None) != (self.niche is None):
+            raise ValueError("country and niche must be provided together")
         if (self.latitude is None) != (self.longitude is None):
             raise ValueError("latitude and longitude must be provided together")
         return self
@@ -85,8 +109,41 @@ class Candidate(BaseModel):
             raise ValueError("candidate name must not be empty")
         return normalized
 
+    @field_validator("country")
+    @classmethod
+    def _normalize_country(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = normalize_country_code(value)
+        if normalized is None:
+            raise ValueError("country must be a two-letter ISO code")
+        return normalized
+
+    @field_validator("niche")
+    @classmethod
+    def _normalize_niche(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = normalize_niche_code(value)
+        if normalized is None:
+            raise ValueError("niche must be an upper-case database code")
+        return normalized
+
+    @field_validator("phone_e164")
+    @classmethod
+    def _normalize_phone_e164(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = normalize_e164(value)
+        if normalized is None:
+            raise ValueError("phone_e164 must satisfy the database E.164 constraint")
+        return normalized
+
     @model_validator(mode="after")
     def _derive_normalized_fields(self) -> "Candidate":
+        if (self.country is None) != (self.niche is None):
+            raise ValueError("country and niche must be provided together")
+
         if self.website_url is not None:
             self.website_url = clean_http_url(self.website_url)
 

@@ -22,6 +22,10 @@ from urllib.parse import urlsplit
 
 _EXTENSION_RE = re.compile(r"(?:ext\.?|extension|x)\s*\d+\s*$", re.IGNORECASE)
 _SCHEME_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*://")
+# Mirrors businesses.phone_e164 in schema_v1.sql.
+_E164_RE = re.compile(r"^\+[1-9][0-9]{6,14}$")
+_COUNTRY_CODE_RE = re.compile(r"^[A-Z]{2}$")
+_NICHE_CODE_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
 
 
 def normalize_whitespace(value: str | None) -> str | None:
@@ -31,6 +35,38 @@ def normalize_whitespace(value: str | None) -> str | None:
         return None
     normalized = " ".join(str(value).split())
     return normalized or None
+
+
+def normalize_country_code(value: str | None) -> str | None:
+    """Return an upper-case ISO-3166 alpha-2 country code, or ``None``."""
+
+    if value is None:
+        return None
+
+    normalized = str(value).strip().upper()
+    if not _COUNTRY_CODE_RE.fullmatch(normalized):
+        return None
+    return normalized
+
+
+def normalize_niche_code(value: str | None) -> str | None:
+    """Return an upper-case niche code matching the database convention."""
+
+    if value is None:
+        return None
+
+    normalized = str(value).strip().upper()
+    if not _NICHE_CODE_RE.fullmatch(normalized):
+        return None
+    return normalized
+
+
+def is_valid_e164(value: str | None) -> bool:
+    """Whether ``value`` satisfies the database's E.164 constraint."""
+
+    if value is None:
+        return False
+    return bool(_E164_RE.fullmatch(str(value).strip()))
 
 
 def clean_http_url(value: str | None) -> str | None:
@@ -135,14 +171,15 @@ def normalize_phone_digits(value: str | None) -> str | None:
 
 
 def normalize_e164(value: str | None) -> str | None:
-    """Return an E.164 number only when the input is explicitly international."""
+    """Return an E.164 number only when the input is explicitly international.
+
+    This provisional implementation mirrors the database check constraint:
+    ``+`` followed by 7-15 digits, the first of which is not zero. It will be
+    replaced by ``app.core.phone.normalize_e164`` once Ali provides it.
+    """
 
     normalized = normalize_phone_digits(value)
-    if not normalized or not normalized.startswith("+"):
+    if not normalized or not is_valid_e164(normalized):
         return None
 
-    digits = normalized[1:]
-    if not 8 <= len(digits) <= 15:
-        return None
-
-    return f"+{digits}"
+    return normalized

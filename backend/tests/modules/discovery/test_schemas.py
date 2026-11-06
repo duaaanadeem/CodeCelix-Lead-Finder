@@ -123,6 +123,46 @@ def test_phone_normalization_helpers() -> None:
     assert normalize_e164("050 123 4567") is None
     assert normalize_e164("+12") is None
 
+    assert normalize_e164("+1234567") == "+1234567"
+    assert normalize_e164("+123456789012345") == "+123456789012345"
+    assert normalize_e164("+123456") is None
+    assert normalize_e164("+1234567890123456") is None
+    assert normalize_e164("+012345678") is None
+    assert normalize_e164("000123456789") is None
+
+
+def test_candidate_rejects_invalid_explicit_e164() -> None:
+    with pytest.raises(ValidationError):
+        Candidate(name="Invalid Phone", source="google_places", phone_e164="+012345678")
+
+    candidate = Candidate(
+        name="Derived Invalid Phone",
+        source="google_places",
+        phone="+012345678",
+    )
+    assert candidate.phone_e164 is None
+
+
+def test_candidate_normalizes_country_and_niche_codes() -> None:
+    candidate = Candidate(
+        name="Acme",
+        source="google_places",
+        country="ae",
+        niche="real_estate",
+    )
+
+    assert candidate.country == "AE"
+    assert candidate.niche == "REAL_ESTATE"
+
+    with pytest.raises(ValidationError):
+        Candidate(name="Acme", source="google_places", country="A1")
+
+    with pytest.raises(ValidationError):
+        Candidate(name="Acme", source="google_places", country="AE")
+
+    with pytest.raises(ValidationError):
+        Candidate(name="Acme", source="google_places", niche="CLINICS")
+
 
 def test_normalize_whitespace() -> None:
     assert normalize_whitespace("  a \n b\tc ") == "a b c"
@@ -154,6 +194,29 @@ def test_discovery_query_validates_bounds_and_coordinates() -> None:
 
     with pytest.raises(ValidationError):
         DiscoveryQuery(text_query="x", longitude=55.0)
+
+
+def test_discovery_query_requires_country_and_niche_together() -> None:
+    query = DiscoveryQuery(
+        text_query="clinics in Dubai",
+        country="ae",
+        niche="clinics",
+    )
+
+    assert query.country == "AE"
+    assert query.niche == "CLINICS"
+
+    with pytest.raises(ValidationError):
+        DiscoveryQuery(text_query="x", country="AE")
+
+    with pytest.raises(ValidationError):
+        DiscoveryQuery(text_query="x", niche="CLINICS")
+
+    with pytest.raises(ValidationError):
+        DiscoveryQuery(text_query="x", country="A1", niche="CLINICS")
+
+    with pytest.raises(ValidationError):
+        DiscoveryQuery(text_query="x", country="AE", niche="not a code")
 
 
 def test_discovery_stats_defaults_to_zero() -> None:
