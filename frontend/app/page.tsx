@@ -1,5 +1,5 @@
-import { redirect } from "next/navigation";
+import SearchForm from "@/components/search/SearchForm";
 
 export default function Home() {
-  redirect("/results/test-123");
+  return <SearchForm />;
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useMemo } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import LeadTable from "@/components/LeadTable";
 import EvidenceDrawer from "@/components/EvidenceDrawer";
@@ -8,7 +8,7 @@ import ExportButtons from "@/components/ExportButtons";
 import { Lead, SearchJob } from "@/types/lead";
 import { Search, Filter, Users, Eye, CheckCircle } from "lucide-react";
 
-export default function ResultsDashboard() {
+function ResultsDashboard() {
   const params = useParams();
   const jobId = params.jobId as string;
 
@@ -19,7 +19,7 @@ export default function ResultsDashboard() {
 
   // Filtering states
   const [searchTerm, setSearchTerm] = useState("");
-  const [hotOnly, setHotOnly] = useState(false);
+  const hotOnly = false;
   const [waTypeFilter, setWaTypeFilter] = useState("ALL");
   const [chatbotFilter, setChatbotFilter] = useState("ALL");
 
@@ -107,11 +107,6 @@ export default function ResultsDashboard() {
   const indexOfFirstItem = indexOfLastItem - itemsPerPage;
   const currentLeads = filteredLeads.slice(indexOfFirstItem, indexOfLastItem);
 
-  // Reset to page 1 whenever a filter changes
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [searchTerm, hotOnly, waTypeFilter, chatbotFilter]);
-
   if (loading) return <div className="p-8 text-center text-gray-500">Loading…</div>;
 
   const totalCandidates = job?.candidates_seen || 2340;
@@ -173,23 +168,26 @@ export default function ResultsDashboard() {
             placeholder="Search businesses..." 
             className="w-full pl-9 pr-4 py-2 border rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
             value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
+            onChange={(e) => {
+              setSearchTerm(e.target.value);
+              setCurrentPage(1);
+            }}
           />
         </div>
         
-        <select value={waTypeFilter} onChange={(e) => setWaTypeFilter(e.target.value)} className="border rounded-lg px-3 py-2 text-sm text-gray-700 bg-white">
+        <select value={waTypeFilter} onChange={(e) => { setWaTypeFilter(e.target.value); setCurrentPage(1); }} className="border rounded-lg px-3 py-2 text-sm text-gray-700 bg-white">
           <option value="ALL">All WhatsApp Types</option>
           <option value="MANUAL">Manual</option>
           <option value="AUTOMATED">Automated</option>
         </select>
 
-        <select value={chatbotFilter} onChange={(e) => setChatbotFilter(e.target.value)} className="border rounded-lg px-3 py-2 text-sm text-gray-700 bg-white">
+        <select value={chatbotFilter} onChange={(e) => { setChatbotFilter(e.target.value); setCurrentPage(1); }} className="border rounded-lg px-3 py-2 text-sm text-gray-700 bg-white">
           <option value="ALL">All Chatbot Status</option>
           <option value="YES">Chatbot: Yes</option>
           <option value="NO">Chatbot: No</option>
         </select>
 
-        <button onClick={() => { setSearchTerm(""); setWaTypeFilter("ALL"); setChatbotFilter("ALL"); }} className="flex items-center gap-1 text-sm text-gray-600 border px-3 py-2 rounded-lg hover:bg-gray-50">
+        <button onClick={() => { setSearchTerm(""); setWaTypeFilter("ALL"); setChatbotFilter("ALL"); setCurrentPage(1); }} className="flex items-center gap-1 text-sm text-gray-600 border px-3 py-2 rounded-lg hover:bg-gray-50">
           <Filter size={14} /> Clear Filters
         </button>
       </div>
@@ -234,5 +232,13 @@ export default function ResultsDashboard() {
 
       {selectedLead && <EvidenceDrawer lead={selectedLead} onClose={() => setSelectedLead(null)} />}
     </div>
+  );
+}
+
+export default function ResultsDashboardPage() {
+  return (
+    <Suspense fallback={<div className="p-8 text-center text-gray-500">Loading…</div>}>
+      <ResultsDashboard />
+    </Suspense>
   );
 }
