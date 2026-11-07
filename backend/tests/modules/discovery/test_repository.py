@@ -191,3 +191,79 @@ async def test_assess_candidates_preserves_order_and_marks_new(monkeypatch) -> N
 
     assert [item.candidate for item in assessments] == [first, second]
     assert all(item.is_new for item in assessments)
+
+class FakeWriteConnection:
+    def __init__(self, *, fetchrow_result=None, execute_status="DELETE 1") -> None:
+        self.fetchrow_result = fetchrow_result
+        self.execute_status = execute_status
+        self.fetchrow_calls: list[tuple[str, tuple]] = []
+        self.execute_calls: list[tuple[str, tuple]] = []
+
+    async def fetchrow(self, query: str, *args):
+        self.fetchrow_calls.append((query, args))
+        return self.fetchrow_result
+
+    async def execute(self, query: str, *args):
+        self.execute_calls.append((query, args))
+        return self.execute_status
+
+
+@pytest.mark.asyncio
+async def test_create_suppression_entry_hashes_value_and_returns_created() -> None:
+    conn = FakeWriteConnection(fetchrow_result={"id": 1})
+
+    created = await repository.create_suppression_entry(
+        conn,
+        "domain",
+        "https://WWW.Acme.AE/contact",
+        reason="request",
+        created_by="11111111-1111-1111-1111-111111111111",
+    )
+
+    assert created is True
+    assert conn.fetchrow_calls[0][1] == (
+        "DOMAIN",
+        suppression_hash("DOMAIN", "acme.ae"),
+        "request",
+        "11111111-1111-1111-1111-111111111111",
+    )
+    assert "on conflict (kind, value_hash) do nothing" in conn.fetchrow_calls[0][0]
+
+
+@pytest.mark.asyncio
+async def test_create_suppression_entry_duplicate_returns_false() -> None:
+    conn = FakeWriteConnection(fetchrow_result=None)
+
+    created = await repository.add_suppression_entry(conn, "PHONE", "+971 50 123 4567")
+
+    assert created is False
+
+
+@pytest.mark.asyncio
+async def test_create_suppression_entry_rejects_unusable_value() -> None:
+    conn = FakeWriteConnection()
+
+    with pytest.raises(ValueError):
+        await repository.create_suppression_entry(conn, "EMAIL", "not-an-email")
+
+
+@pytest.mark.asyncio
+async def test_delete_suppression_entry_uses_normalized_hash() -> None:
+    conn = FakeWriteConnection(execute_status="DELETE 1")
+
+    deleted = await repository.delete_suppression_entry(conn, "PLACE_ID", " places/abc ")
+
+    assert deleted is True
+    assert conn.execute_calls[0][1] == (
+        "PLACE_ID",
+        suppression_hash("PLACE_ID", "places/abc"),
+    )
+
+
+@pytest.mark.asyncio
+async def test_delete_missing_suppression_entry_returns_false() -> None:
+    conn = FakeWriteConnection(execute_status="DELETE 0")
+
+    deleted = await repository.remove_suppression_entry(conn, "DOMAIN", "missing.example")
+
+    assert deleted is False
