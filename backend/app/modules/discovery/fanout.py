@@ -13,6 +13,7 @@ responsible for enforcing the enabled matrix from ``country_niches``.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -204,6 +205,116 @@ class DistrictRecord:
 
 
 @dataclass(frozen=True)
+class GridSettings:
+    """Settings for the fallback grid used when a city has no curated districts."""
+
+    radius_km: float = 5.0
+    tiles_per_axis: int = 3
+
+    def __post_init__(self) -> None:
+        radius_km = float(self.radius_km)
+        if radius_km <= 0:
+            raise ValueError("grid radius_km must be positive")
+        if radius_km * 1000 > 50_000:
+            raise ValueError("grid radius cannot exceed the provider's 50 km limit")
+
+        tiles_per_axis = int(self.tiles_per_axis)
+        if not 1 <= tiles_per_axis <= 9:
+            raise ValueError("tiles_per_axis must be between 1 and 9")
+
+        object.__setattr__(self, "radius_km", radius_km)
+        object.__setattr__(self, "tiles_per_axis", tiles_per_axis)
+
+    @property
+    def radius_m(self) -> int:
+        return int(round(self.radius_km * 1000))
+
+
+@dataclass(frozen=True)
+class GridTileRecord:
+    """One fallback search tile centred on a city."""
+
+    city_geoname_id: int
+    row: int
+    col: int
+    lat: float
+    lng: float
+    radius_km: float
+
+    def __post_init__(self) -> None:
+        city_geoname_id = int(self.city_geoname_id)
+        if city_geoname_id <= 0:
+            raise ValueError("city_geoname_id must be positive")
+
+        row = int(self.row)
+        col = int(self.col)
+        if row < 0 or col < 0:
+            raise ValueError("grid row and col must not be negative")
+
+        lat, lng = _normalize_coordinates(self.lat, self.lng)
+        if lat is None or lng is None:
+            raise ValueError("grid tiles require latitude and longitude")
+
+        radius_km = float(self.radius_km)
+        if radius_km <= 0:
+            raise ValueError("radius_km must be positive")
+        if radius_km * 1000 > 50_000:
+            raise ValueError("grid radius cannot exceed the provider's 50 km limit")
+
+        object.__setattr__(self, "city_geoname_id", city_geoname_id)
+        object.__setattr__(self, "row", row)
+        object.__setattr__(self, "col", col)
+        object.__setattr__(self, "lat", lat)
+        object.__setattr__(self, "lng", lng)
+        object.__setattr__(self, "radius_km", radius_km)
+
+    @property
+    def radius_m(self) -> int:
+        return int(round(self.radius_km * 1000))
+
+    @property
+    def key(self) -> str:
+        return f"grid:{self.city_geoname_id}:{self.row}:{self.col}"
+
+
+def grid_tiles_for_city(
+    city: CityRecord,
+    settings: GridSettings | None = None,
+) -> tuple[GridTileRecord, ...]:
+    """Return deterministic overlapping tiles centred around one city.
+
+    Tiles are approximated in kilometres around the city centre. When the city
+    has no coordinates, callers should use the existing city-level fallback.
+    """
+
+    settings = settings or GridSettings()
+    if city.lat is None or city.lng is None:
+        return ()
+
+    half = (settings.tiles_per_axis - 1) / 2
+    lat_scale = 111.32
+    cos_lat = max(math.cos(math.radians(city.lat)), 0.01)
+    lng_scale = lat_scale * cos_lat
+
+    tiles: list[GridTileRecord] = []
+    for row in range(settings.tiles_per_axis):
+        north_km = (half - row) * settings.radius_km
+        for col in range(settings.tiles_per_axis):
+            east_km = (col - half) * settings.radius_km
+            tiles.append(
+                GridTileRecord(
+                    city_geoname_id=city.geoname_id,
+                    row=row,
+                    col=col,
+                    lat=city.lat + north_km / lat_scale,
+                    lng=city.lng + east_km / lng_scale,
+                    radius_km=settings.radius_km,
+                )
+            )
+    return tuple(tiles)
+
+
+@dataclass(frozen=True)
 class FanoutSettings:
     """Limits and language order used when expanding queries."""
 
@@ -335,25 +446,34 @@ class QueryCursor:
 class _LocationTarget:
     city: CityRecord
     district: DistrictRecord | None
+    grid_tile: GridTileRecord | None = None
 
     @property
-    def name(self) -> str:
-        return self.district.name if self.district is not None else self.city.name
+    def text_location(self) -> str:
+        if self.district is not None:
+            return self.district.name
+        return self.city.name
 
     @property
     def latitude(self) -> float | None:
         if self.district is not None and self.district.lat is not None:
             return self.district.lat
+        if self.grid_tile is not None:
+            return self.grid_tile.lat
         return self.city.lat
 
     @property
     def longitude(self) -> float | None:
         if self.district is not None and self.district.lng is not None:
             return self.district.lng
+        if self.grid_tile is not None:
+            return self.grid_tile.lng
         return self.city.lng
 
     @property
     def radius_m(self) -> int | None:
+        if self.grid_tile is not None:
+            return self.grid_tile.radius_m
         if self.district is None:
             return None
         return self.district.radius_m
@@ -362,6 +482,8 @@ class _LocationTarget:
     def key(self) -> str:
         if self.district is not None:
             return f"district:{self.city.geoname_id}:{self.district.name}"
+        if self.grid_tile is not None:
+            return self.grid_tile.key
         return f"city:{self.city.geoname_id}"
 
 
@@ -376,12 +498,17 @@ def _location_targets(
     scope: DiscoveryScope,
     cities: Iterable[CityRecord],
     districts: Iterable[DistrictRecord],
+    grid_tiles: Iterable[GridTileRecord] = (),
 ) -> Iterator[_LocationTarget]:
     districts_by_city: dict[int, list[DistrictRecord]] = {}
     for district in districts:
         if not district.enabled:
             continue
         districts_by_city.setdefault(district.city_geoname_id, []).append(district)
+
+    tiles_by_city: dict[int, list[GridTileRecord]] = {}
+    for tile in grid_tiles:
+        tiles_by_city.setdefault(tile.city_geoname_id, []).append(tile)
 
     for city in cities:
         if city.country != scope.country:
@@ -394,8 +521,18 @@ def _location_targets(
         if city_districts:
             for district in city_districts:
                 yield _LocationTarget(city=city, district=district)
-        else:
-            yield _LocationTarget(city=city, district=None)
+            continue
+
+        city_tiles = sorted(
+            tiles_by_city.get(city.geoname_id, ()),
+            key=lambda item: (item.row, item.col),
+        )
+        if city_tiles:
+            for tile in city_tiles:
+                yield _LocationTarget(city=city, district=None, grid_tile=tile)
+            continue
+
+        yield _LocationTarget(city=city, district=None)
 
 
 def _build_text_query(keyword: str, location: str, language: str) -> str:
@@ -411,18 +548,32 @@ def expand_queries(
     districts: Iterable[DistrictRecord] = (),
     *,
     settings: FanoutSettings | None = None,
+    grid_settings: GridSettings | None = None,
+    grid_tiles: Iterable[GridTileRecord] = (),
 ) -> tuple[PlannedQuery, ...]:
     """Expand scope + injected records into deterministic provider queries.
 
     A city with enabled districts expands to one query per district. A city
-    without enabled districts expands to one city-level query. Languages are
-    visited in ``settings.languages`` order, then keywords in input order, then
-    locations in city/district order.
+    without enabled districts uses explicit ``grid_tiles`` when supplied, then
+    generated ``grid_settings`` tiles, then the city-level fallback. Languages
+    are visited in ``settings.languages`` order, then keywords in input order,
+    then locations in city/district order.
     """
 
     settings = settings or FanoutSettings()
     if settings.max_queries == 0:
         return ()
+
+    city_records = tuple(cities)
+    district_records = tuple(districts)
+    explicit_tiles = tuple(grid_tiles)
+    generated_tiles: tuple[GridTileRecord, ...] = ()
+    if grid_settings is not None:
+        generated_tiles = tuple(
+            tile
+            for city in city_records
+            for tile in grid_tiles_for_city(city, grid_settings)
+        )
 
     keywords_by_language: dict[str, list[KeywordRecord]] = {
         language: [] for language in settings.languages
@@ -441,7 +592,14 @@ def expand_queries(
     if not any(keywords_by_language.values()):
         return ()
 
-    targets = tuple(_location_targets(scope, cities, districts))
+    targets = tuple(
+        _location_targets(
+            scope,
+            city_records,
+            district_records,
+            explicit_tiles + generated_tiles,
+        )
+    )
     if not targets:
         return ()
 
@@ -455,7 +613,9 @@ def expand_queries(
                             f"{scope.country}|{scope.niche}|{language}|"
                             f"{keyword.keyword}|{target.key}"
                         ),
-                        text_query=_build_text_query(keyword.keyword, target.name, language),
+                        text_query=_build_text_query(
+                            keyword.keyword, target.text_location, language
+                        ),
                         country=scope.country,
                         niche=scope.niche,
                         language=language,

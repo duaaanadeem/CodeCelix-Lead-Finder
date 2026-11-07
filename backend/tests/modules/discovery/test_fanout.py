@@ -9,11 +9,13 @@ from app.modules.discovery.fanout import (
     DiscoveryScope,
     DistrictRecord,
     FanoutSettings,
+    GridSettings,
     KeywordRecord,
     PageRequest,
     PlannedQuery,
     advance_cursor,
     expand_queries,
+    grid_tiles_for_city,
     next_page_request,
     start_cursor,
 )
@@ -333,3 +335,56 @@ def test_expansion_is_empty_without_matching_keywords_or_cities() -> None:
         )
         == ()
     )
+
+def test_grid_tiles_are_deterministic_and_cover_city_centre() -> None:
+    city = CityRecord(292223, "AE", "Dubai", 25.0805, 55.1403)
+    settings = GridSettings(radius_km=5, tiles_per_axis=3)
+
+    tiles = grid_tiles_for_city(city, settings)
+
+    assert len(tiles) == 9
+    assert [tile.key for tile in tiles[:3]] == [
+        "grid:292223:0:0",
+        "grid:292223:0:1",
+        "grid:292223:0:2",
+    ]
+    centre = tiles[4]
+    assert centre.row == 1 and centre.col == 1
+    assert centre.lat == pytest.approx(city.lat)
+    assert centre.lng == pytest.approx(city.lng)
+    assert all(tile.radius_m == 5000 for tile in tiles)
+
+
+def test_grid_fallback_is_used_only_when_districts_are_absent() -> None:
+    scope = DiscoveryScope("AE", "CLINICS")
+    city = CityRecord(292223, "AE", "Dubai", 25.0805, 55.1403)
+    keyword = KeywordRecord("CLINICS", "en", "clinic")
+
+    tiled = expand_queries(
+        scope,
+        [keyword],
+        [city],
+        settings=FanoutSettings(max_queries=9),
+        grid_settings=GridSettings(radius_km=4, tiles_per_axis=3),
+    )
+    assert len(tiled) == 9
+    assert all(query.district is None for query in tiled)
+    assert all(query.text_query == "clinic in Dubai" for query in tiled)
+    assert all(query.radius_m == 4000 for query in tiled)
+
+    district = DistrictRecord(292223, "JVC", 25.06, 55.2, 3.0)
+    districted = expand_queries(
+        scope,
+        [keyword],
+        [city],
+        [district],
+        grid_settings=GridSettings(radius_km=4, tiles_per_axis=3),
+    )
+    assert len(districted) == 1
+    assert districted[0].district == "JVC"
+    assert districted[0].text_query == "clinic in JVC"
+
+
+def test_grid_falls_back_to_city_when_coordinates_are_missing() -> None:
+    city = CityRecord(292223, "AE", "Dubai")
+    assert grid_tiles_for_city(city, GridSettings()) == ()

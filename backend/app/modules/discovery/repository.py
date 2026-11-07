@@ -167,3 +167,72 @@ async def load_suppression_entries(
         SuppressionEntry(kind=row["kind"], value_hash=row["value_hash"])
         for row in rows
     ]
+
+
+def _execute_count(status: str) -> int:
+    try:
+        return int(str(status).strip().split()[-1])
+    except (IndexError, TypeError, ValueError):
+        return 0
+
+
+async def create_suppression_entry(
+    conn: asyncpg.Connection,
+    kind: SuppressionKind | str,
+    value: str | None,
+    *,
+    reason: str | None = None,
+    created_by: str | None = None,
+) -> bool:
+    """Insert one hashed suppression entry; return ``False`` when it exists.
+
+    The database stores only the normalized SHA-256 digest. The single
+    ``INSERT ... ON CONFLICT DO NOTHING`` is atomic, so no explicit transaction
+    is needed for one entry.
+    """
+
+    pair = suppression_key(kind, value)
+    if pair is None:
+        raise ValueError("suppression value cannot be normalized for its kind")
+
+    kind_code, value_hash = pair
+    row = await conn.fetchrow(
+        """
+        insert into suppression_list (kind, value_hash, reason, created_by)
+        values ($1, $2, $3, $4::uuid)
+        on conflict (kind, value_hash) do nothing
+        returning id
+        """,
+        kind_code,
+        value_hash,
+        reason,
+        created_by,
+    )
+    return row is not None
+
+
+async def delete_suppression_entry(
+    conn: asyncpg.Connection,
+    kind: SuppressionKind | str,
+    value: str | None,
+) -> bool:
+    """Delete one suppression entry by normalized kind and value."""
+
+    pair = suppression_key(kind, value)
+    if pair is None:
+        return False
+
+    kind_code, value_hash = pair
+    status = await conn.execute(
+        """
+        delete from suppression_list
+        where kind = $1 and value_hash = $2
+        """,
+        kind_code,
+        value_hash,
+    )
+    return _execute_count(status) > 0
+
+
+add_suppression_entry = create_suppression_entry
+remove_suppression_entry = delete_suppression_entry
