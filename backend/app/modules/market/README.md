@@ -24,8 +24,12 @@ Unzip into the repo root so the paths below land inside `backend/`:
     GET/PUT /v1/admin/city-districts/{city_id}    curated districts
 
 ## For Mervat (search module)
-    from app.modules.market import validate_scope, expand_all_cities, get_city_districts
+    from app.modules.market import validate_scope, expand_all_cities, get_cities, get_city_districts
     scope = await validate_scope(conn, req.country, req.niche, req.city_ids, req.all_cities)
     # raises AppError 400: COUNTRY_NOT_SUPPORTED / NICHE_NOT_ALLOWED_FOR_COUNTRY /
     #                      CITY_NOT_IN_COUNTRY / NO_CITIES_SELECTED
     # scope.city_ids is the final list (already expanded when all_cities=true)
+
+## For Huzaifa (discovery fan-out)
+    cities    = await get_cities(conn, scope.city_ids)          # [{id, name, admin1, lat, lng, population, ...}]
+    districts = await get_city_districts(conn, scope.city_ids)  # {city_id: [{name, lat, lng, radius_km}]}; absent = use grid tiles

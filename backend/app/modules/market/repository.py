@@ -125,6 +125,22 @@ async def search_cities(
     return rows, int(total or 0)
 
 
+async def get_cities_by_ids(
+    conn: asyncpg.Connection, city_ids: Sequence[int], country: str | None = None
+) -> list[asyncpg.Record]:
+    """Full rows for the given GeoNames ids (optionally restricted to one country)."""
+    return await conn.fetch(
+        """
+        select geoname_id, country, admin1_code, admin1, name, ascii_name, lat, lng, population, timezone
+        from cities
+        where geoname_id = any($1::bigint[]) and ($2::text is null or country = $2)
+        order by population desc nulls last, name
+        """,
+        list(city_ids),
+        country,
+    )
+
+
 async def list_regions(conn: asyncpg.Connection, country: str) -> list[asyncpg.Record]:
     """Distinct admin1 regions (emirates / states / regions) with city counts."""
     return await conn.fetch(

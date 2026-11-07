@@ -159,6 +159,36 @@ async def validate_scope(
     return ValidatedScope(country, niche, requested, False)
 
 
+async def get_cities(
+    conn: asyncpg.Connection, city_ids: list[int], country: str | None = None
+) -> list[dict]:
+    """City details (name, admin1, lat, lng, population, ...) for the given ids.
+
+    Used by discovery fan-out, which needs names and coordinates, not just ids. Ids that do not exist
+    (or, when `country` is given, belong to another country) are simply absent from the result.
+    """
+    if not city_ids:
+        return []
+    rows = await repository.get_cities_by_ids(
+        conn, list(dict.fromkeys(int(c) for c in city_ids)), _normalize_code(country) or None
+    )
+    return [
+        {
+            "id": r["geoname_id"],
+            "name": r["name"],
+            "ascii_name": r["ascii_name"],
+            "admin1": r["admin1"],
+            "admin1_code": r["admin1_code"],
+            "country": r["country"],
+            "lat": float(r["lat"]) if r["lat"] is not None else None,
+            "lng": float(r["lng"]) if r["lng"] is not None else None,
+            "population": r["population"],
+            "timezone": r["timezone"],
+        }
+        for r in rows
+    ]
+
+
 async def get_city_districts(conn: asyncpg.Connection, city_ids: list[int]) -> dict[int, list[dict]]:
     """Curated districts per city (for discovery fan-out). Cities without districts are absent."""
     if not city_ids:

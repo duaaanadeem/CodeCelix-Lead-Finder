@@ -78,6 +78,22 @@ async def test_expand_all_cities_unknown_country(fake_repo):
         await expand_all_cities(None, "ZZ")
 
 
+async def test_get_cities_returns_details_and_dedups_ids(monkeypatch):
+    seen = {}
+
+    async def fake(conn, ids, country):
+        seen["args"] = (list(ids), country)
+        return [{"geoname_id": 292223, "name": "Dubai", "ascii_name": "Dubai", "admin1": "Dubai",
+                 "admin1_code": "03", "country": "AE", "lat": 25.07725, "lng": 55.30927,
+                 "population": 1137347, "timezone": "Asia/Dubai"}]
+
+    monkeypatch.setattr(repository, "get_cities_by_ids", fake)
+    out = await service.get_cities(None, [292223, 292223], country="ae")
+    assert seen["args"] == ([292223], "AE")
+    assert out[0]["id"] == 292223 and out[0]["lat"] == 25.07725 and out[0]["admin1"] == "Dubai"
+    assert await service.get_cities(None, []) == []
+
+
 def test_like_escape():
     assert _escape_like("50%_off\\") == "50\\%\\_off\\\\"
 
