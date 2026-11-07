@@ -9,8 +9,11 @@ interface Props {
   onRowClick: (lead: Lead) => void;
 }
 
-function getNestedValue(obj: any, path: string): any {
-  return path.split(".").reduce((acc, key) => acc?.[key], obj);
+function getNestedValue(obj: unknown, path: string): unknown {
+  return path.split(".").reduce<unknown>((acc, key) => {
+    if (acc && typeof acc === "object") return (acc as Record<string, unknown>)[key];
+    return undefined;
+  }, obj);
 }
 
 export default function LeadTable({ leads, onRowClick }: Props) {
@@ -25,7 +28,7 @@ export default function LeadTable({ leads, onRowClick }: Props) {
       if (av === bv) return 0;
       if (av == null) return 1;
       if (bv == null) return -1;
-      const result = av > bv ? 1 : -1;
+      const result = String(av) > String(bv) ? 1 : -1;
       return sortDir === "asc" ? result : -result;
     });
   }, [leads, sortKey, sortDir]);
