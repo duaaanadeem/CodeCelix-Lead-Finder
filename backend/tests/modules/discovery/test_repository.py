@@ -1,0 +1,193 @@
+"""Unit tests for the read-only discovery repository. OWNER: Huzaifa."""
+
+from __future__ import annotations
+
+import pytest
+
+from app.modules.discovery import repository, service
+from app.modules.discovery.dedup import (
+    ExistingBusiness,
+    MatchKind,
+    SuppressionEntry,
+    suppression_hash,
+)
+from app.modules.discovery.schemas import Candidate
+
+
+class FakeConnection:
+    def __init__(self, rows=()) -> None:
+        self.rows = list(rows)
+        self.calls: list[tuple[str, tuple]] = []
+
+    async def fetch(self, query: str, *args):
+        self.calls.append((query, args))
+        return list(self.rows)
+
+
+@pytest.mark.asyncio
+async def test_load_enabled_keywords_maps_rows() -> None:
+    conn = FakeConnection(
+        [
+            {
+                "niche": "CLINICS",
+                "language": "en",
+                "keyword": "clinic",
+                "applies_to_countries": None,
+            },
+            {
+                "niche": "CLINICS",
+                "language": "ar",
+                "keyword": "عيادة",
+                "applies_to_countries": ["AE", "SA"],
+            },
+        ]
+    )
+
+    keywords = await repository.load_enabled_keywords(conn, "CLINICS")
+
+    assert [keyword.keyword for keyword in keywords] == ["clinic", "عيادة"]
+    assert keywords[1].applies_to_countries == ("AE", "SA")
+    assert conn.calls[0][1] == ("CLINICS",)
+    assert "where niche = $1 and enabled" in conn.calls[0][0]
+
+
+@pytest.mark.asyncio
+async def test_find_matching_businesses_normalizes_and_maps_rows() -> None:
+    conn = FakeConnection(
+        [
+            {
+                "business_id": "11111111-1111-1111-1111-111111111111",
+                "place_id": "places/abc",
+                "canonical_domain": "acme.ae",
+                "external_ref": "places/abc",
+                "source": "google_places",
+                "phone_e164": "+971501234567",
+            }
+        ]
+    )
+    candidate = Candidate(
+        name="Acme",
+        source="Google_Places",
+        place_id="places/abc",
+        external_ref="places/abc",
+        website_url="https://WWW.Acme.AE/contact",
+        phone="+971 50 123 4567",
+    )
+
+    businesses = await repository.find_matching_businesses(conn, candidate)
+
+    assert businesses == [
+        ExistingBusiness(
+            business_id="11111111-1111-1111-1111-111111111111",
+            place_id="places/abc",
+            canonical_domain="acme.ae",
+            external_ref="places/abc",
+            source="google_places",
+            phone_e164="+971501234567",
+        )
+    ]
+    assert conn.calls[0][1] == (
+        "places/abc",
+        "acme.ae",
+        "places/abc",
+        "google_places",
+        "+971501234567",
+    )
+
+
+@pytest.mark.asyncio
+async def test_find_matching_businesses_without_keys_skips_database() -> None:
+    conn = FakeConnection()
+
+    businesses = await repository.find_matching_businesses(
+        conn,
+        Candidate(name="Orphan", source="google_places"),
+    )
+
+    assert businesses == []
+    assert conn.calls == []
+
+
+@pytest.mark.asyncio
+async def test_load_suppression_entries_uses_normalized_hashes() -> None:
+    domain_hash = suppression_hash("DOMAIN", "acme.ae")
+    phone_hash = suppression_hash("PHONE", "+971501234567")
+    place_hash = suppression_hash("PLACE_ID", "places/abc")
+    conn = FakeConnection(
+        [
+            {"kind": "DOMAIN", "value_hash": domain_hash},
+            {"kind": "PHONE", "value_hash": phone_hash},
+        ]
+    )
+    candidate = Candidate(
+        name="Acme",
+        source="google_places",
+        place_id="places/abc",
+        website_url="https://www.acme.ae",
+        phone="+971 50 123 4567",
+    )
+
+    entries = await repository.load_suppression_entries(conn, candidate)
+
+    assert [entry.kind for entry in entries] == ["DOMAIN", "PHONE"]
+    assert conn.calls[0][1] == (
+        ["PLACE_ID", "DOMAIN", "PHONE"],
+        [place_hash, domain_hash, phone_hash],
+    )
+
+
+@pytest.mark.asyncio
+async def test_load_suppression_entries_without_keys_skips_database() -> None:
+    conn = FakeConnection()
+
+    entries = await repository.load_suppression_entries(
+        conn,
+        Candidate(name="Orphan", source="google_places"),
+    )
+
+    assert entries == []
+    assert conn.calls == []
+
+
+@pytest.mark.asyncio
+async def test_assess_candidate_short_circuits_when_suppressed(monkeypatch) -> None:
+    calls: list[str] = []
+    place_hash = suppression_hash("PLACE_ID", "places/abc")
+
+    async def fake_suppression(conn, candidate):
+        calls.append("suppression")
+        return [SuppressionEntry("PLACE_ID", place_hash)]
+
+    async def fake_businesses(conn, candidate):
+        calls.append("businesses")
+        return []
+
+    monkeypatch.setattr(repository, "load_suppression_entries", fake_suppression)
+    monkeypatch.setattr(repository, "find_matching_businesses", fake_businesses)
+
+    candidate = Candidate(name="Acme", source="google_places", place_id="places/abc")
+    assessment = await service.assess_candidate(None, candidate)
+
+    assert assessment.is_suppressed is True
+    assert assessment.dedup is None
+    assert calls == ["suppression"]
+
+
+@pytest.mark.asyncio
+async def test_assess_candidates_preserves_order_and_marks_new(monkeypatch) -> None:
+    async def fake_suppression(conn, candidate):
+        return []
+
+    async def fake_businesses(conn, candidate):
+        return []
+
+    monkeypatch.setattr(repository, "load_suppression_entries", fake_suppression)
+    monkeypatch.setattr(repository, "find_matching_businesses", fake_businesses)
+
+    first = Candidate(name="One", source="google_places", place_id="p1")
+    second = Candidate(name="Two", source="google_places", place_id="p2")
+
+    assessments = await service.assess_candidates(None, [first, second])
+
+    assert [item.candidate for item in assessments] == [first, second]
+    assert all(item.is_new for item in assessments)
