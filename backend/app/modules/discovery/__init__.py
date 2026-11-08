@@ -1,9 +1,10 @@
 """PUBLIC API for business discovery module. OWNER: Muhammad Huzaifa Yousaf.
 
 Stages A and B expose schemas, provider abstraction, the Google Places provider,
-provider-selection/resilience primitives, pure fan-out planning, and pure
-deduplication/suppression matching. Database persistence, event handlers, and
-the worker entrypoint are implemented in later stages.
+provider-selection/resilience primitives, pure fan-out planning, pure
+deduplication/suppression matching, policy-gated business persistence, and the
+pure inspection handoff builder. Event handlers, worker/job wiring, and search
+orchestration remain in later stages.
 
 Exports are resolved lazily so importing pure modules (for example
 ``discovery.resilience``) does not require optional provider dependencies.
@@ -73,11 +74,22 @@ _EXPORTS: dict[str, tuple[str, str]] = {
     "city_from_market": (".market", "city_from_market"),
     "district_from_market": (".market", "district_from_market"),
     "load_market_inputs": (".market", "load_market_inputs"),
-    # Business persistence preparation
+    # Business persistence
+    "BusinessPersistenceOutcome": (".persistence", "BusinessPersistenceOutcome"),
     "BusinessPersistencePlan": (".persistence", "BusinessPersistencePlan"),
+    "BusinessPersistenceResult": (".persistence", "BusinessPersistenceResult"),
+    "BusinessPersistenceStatus": (".persistence", "BusinessPersistenceStatus"),
+    "persist_business_candidate": (".persistence", "persist_business_candidate"),
+    "persist_candidate": (".persistence", "persist_candidate"),
     "prepare_business_persistence": (".persistence", "prepare_business_persistence"),
+    # Inspection handoff
+    "InspectionHandoff": (".handoff", "InspectionHandoff"),
+    "build_handoff": (".handoff", "build_handoff"),
+    "build_inspection_handoff": (".handoff", "build_inspection_handoff"),
     # Service orchestration
     "CandidateAssessment": (".service", "CandidateAssessment"),
+    "DiscoveryJobCandidateResult": (".service", "DiscoveryJobCandidateResult"),
+    "DiscoveryJobReport": (".service", "DiscoveryJobReport"),
     "DiscoveryQueryError": (".service", "DiscoveryQueryError"),
     "DiscoveryReport": (".service", "DiscoveryReport"),
     "assess_candidate": (".service", "assess_candidate"),
@@ -86,6 +98,7 @@ _EXPORTS: dict[str, tuple[str, str]] = {
     "build_google_places_registry": (".service", "build_google_places_registry"),
     "discover": (".service", "discover"),
     "run_discovery": (".service", "run_discovery"),
+    "run_discovery_for_job": (".service", "run_discovery_for_job"),
     # Deduplication
     "CandidateLike": (".dedup", "CandidateLike"),
     "DedupResult": (".dedup", "DedupResult"),

@@ -8,8 +8,11 @@ The service orchestrates the contract-independent discovery pipeline:
 4. run every selected provider through the provider interface,
 5. deduplicate in-run provider results and assess suppression/DB dedup.
 
-It deliberately performs no business writes, event publishing, worker/job
-association, or cursor persistence. Those contracts remain pending.
+The base pipeline deliberately performs no business writes, event publishing,
+worker/job association, or cursor persistence. The job-aware entry point adds
+caller-supplied job association, policy-gated business persistence, and pure
+inspection-handoff construction. It still performs no queue dispatch, event
+publishing, Search-owned table writes, or cursor persistence.
 """
 
 from __future__ import annotations
@@ -17,6 +20,9 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
+from uuid import UUID
+
+from pydantic import ValidationError
 
 from app.modules.market import validate_scope as validate_market_scope
 
@@ -38,7 +44,12 @@ from .fanout import (
     next_page_request,
     start_cursor,
 )
+from .handoff import build_inspection_handoff
 from .market import load_market_inputs
+from .persistence import (
+    BusinessPersistenceOutcome,
+    persist_business_candidate,
+)
 from .providers.base import DiscoveryProvider, ProviderError
 from .providers.registry import ProviderRegistry, UnknownProviderError
 from .schemas import Candidate, DiscoveryStats
@@ -109,6 +120,71 @@ class DiscoveryReport:
             assessment
             for assessment in self.candidates
             if assessment.needs_manual_review and not assessment.is_suppressed
+        )
+
+
+@dataclass(frozen=True)
+class DiscoveryJobCandidateResult:
+    """Persistence and inspection-handoff outcome for one job candidate."""
+
+    candidate: Candidate
+    persistence_outcome: BusinessPersistenceOutcome
+    inspection_handoff: dict[str, Any] | None = None
+    handoff_error: str | None = None
+
+    @property
+    def business_id(self) -> str | None:
+        return self.persistence_outcome.business_id
+
+    @property
+    def blockers(self) -> tuple[str, ...]:
+        blockers = list(self.persistence_outcome.blockers)
+        if self.handoff_error is not None:
+            blockers.append("inspection_handoff_invalid")
+        return tuple(dict.fromkeys(blockers))
+
+    @property
+    def can_inspect(self) -> bool:
+        return (
+            self.persistence_outcome.can_inspect
+            and self.inspection_handoff is not None
+        )
+
+
+@dataclass(frozen=True)
+class DiscoveryJobReport:
+    """Job-associated discovery, persistence, and handoff results."""
+
+    job_id: UUID
+    discovery: DiscoveryReport
+    candidates: tuple[DiscoveryJobCandidateResult, ...]
+
+    @property
+    def business_ids(self) -> tuple[str, ...]:
+        return tuple(
+            result.business_id
+            for result in self.candidates
+            if result.business_id is not None
+        )
+
+    @property
+    def inspection_handoffs(self) -> tuple[dict[str, Any], ...]:
+        return tuple(
+            result.inspection_handoff
+            for result in self.candidates
+            if result.inspection_handoff is not None
+        )
+
+    @property
+    def inspectable(self) -> tuple[DiscoveryJobCandidateResult, ...]:
+        return tuple(
+            result for result in self.candidates if result.can_inspect
+        )
+
+    @property
+    def blocked(self) -> tuple[DiscoveryJobCandidateResult, ...]:
+        return tuple(
+            result for result in self.candidates if not result.can_inspect
         )
 
 
@@ -330,6 +406,94 @@ async def run_discovery(
 
 
 discover = run_discovery
+
+
+def _job_uuid(job_id: str | UUID) -> UUID:
+    if isinstance(job_id, UUID):
+        return job_id
+    try:
+        return UUID(str(job_id))
+    except (AttributeError, TypeError, ValueError) as exc:
+        raise ValueError("job_id must be a valid UUID") from exc
+
+
+async def run_discovery_for_job(
+    conn: asyncpg.Connection,
+    *,
+    job_id: str | UUID,
+    country: str,
+    niche: str,
+    city_ids: list[int] | None = None,
+    all_cities: bool = False,
+    registry: ProviderRegistry | None = None,
+    provider: DiscoveryProvider | None = None,
+    fanout_settings: FanoutSettings | None = None,
+    grid_settings: GridSettings | None = None,
+) -> DiscoveryJobReport:
+    """Run discovery for one caller-supplied job and persist reusable businesses.
+
+    The caller normally supplies ``job_id`` and the approved scope from Search.
+    This function never generates identifiers, writes Search-owned tables,
+    publishes events, or enqueues inspection work.
+    """
+
+    job_uuid = _job_uuid(job_id)
+    report = await run_discovery(
+        conn,
+        country=country,
+        niche=niche,
+        city_ids=city_ids,
+        all_cities=all_cities,
+        registry=registry,
+        provider=provider,
+        fanout_settings=fanout_settings,
+        grid_settings=grid_settings,
+    )
+
+    results: list[DiscoveryJobCandidateResult] = []
+    for assessment in report.candidates:
+        candidate = assessment.candidate
+        outcome = await persist_business_candidate(
+            conn,
+            candidate,
+            country=report.scope.country,
+            niche=report.scope.niche,
+            city=candidate.city,
+            city_geoname_id=candidate.city_geoname_id,
+        )
+
+        handoff: dict[str, Any] | None = None
+        handoff_error: str | None = None
+        if outcome.can_inspect and outcome.business_id is not None:
+            approved_candidate = candidate.model_copy(
+                update={
+                    "country": report.scope.country,
+                    "niche": report.scope.niche,
+                }
+            )
+            try:
+                handoff = build_inspection_handoff(
+                    approved_candidate,
+                    job_id=job_uuid,
+                    business_id=outcome.business_id,
+                ).to_payload()
+            except ValidationError as exc:
+                handoff_error = str(exc)
+
+        results.append(
+            DiscoveryJobCandidateResult(
+                candidate=candidate,
+                persistence_outcome=outcome,
+                inspection_handoff=handoff,
+                handoff_error=handoff_error,
+            )
+        )
+
+    return DiscoveryJobReport(
+        job_id=job_uuid,
+        discovery=report,
+        candidates=tuple(results),
+    )
 
 
 def build_google_places_registry(

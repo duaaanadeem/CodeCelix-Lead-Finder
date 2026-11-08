@@ -267,3 +267,140 @@ async def test_delete_missing_suppression_entry_returns_false() -> None:
     deleted = await repository.remove_suppression_entry(conn, "DOMAIN", "missing.example")
 
     assert deleted is False
+
+
+@pytest.mark.asyncio
+async def test_find_matching_businesses_can_ignore_external_ref() -> None:
+    conn = FakeConnection()
+
+    await repository.find_matching_businesses(
+        conn,
+        Candidate(
+            name="Acme",
+            source="google_places",
+            place_id="places/abc",
+            external_ref="places/abc",
+        ),
+        include_external_ref=False,
+    )
+
+    assert conn.calls[0][1] == (
+        "places/abc",
+        None,
+        None,
+        "google_places",
+        None,
+    )
+
+
+@pytest.mark.asyncio
+async def test_find_businesses_by_strong_identity_excludes_phone() -> None:
+    conn = FakeConnection(
+        [
+            {
+                "business_id": "11111111-1111-1111-1111-111111111111",
+                "place_id": None,
+                "canonical_domain": "acme.example",
+                "external_ref": "CH-1",
+                "source": "companies_house",
+                "phone_e164": "+971501234567",
+            }
+        ]
+    )
+
+    businesses = await repository.find_businesses_by_strong_identity(
+        conn,
+        canonical_domain="https://WWW.Acme.Example/path",
+        source="Companies_House",
+        external_ref=" CH-1 ",
+    )
+
+    assert [business.business_id for business in businesses] == [
+        "11111111-1111-1111-1111-111111111111"
+    ]
+    assert conn.calls[0][1] == (
+        None,
+        "acme.example",
+        "CH-1",
+        "companies_house",
+    )
+    assert "phone_e164 = $5" not in conn.calls[0][0]
+
+
+@pytest.mark.asyncio
+async def test_insert_business_if_absent_normalizes_and_returns_id() -> None:
+    conn = FakeWriteConnection(
+        fetchrow_result={"business_id": "33333333-3333-3333-3333-333333333333"}
+    )
+
+    business_id = await repository.insert_business_if_absent(
+        conn,
+        name="  Acme   Ltd ",
+        source="Companies_House",
+        country="ae",
+        niche="clinics",
+        place_id=" places/abc ",
+        canonical_domain="https://WWW.Acme.Example/path",
+        external_ref=" CH-1 ",
+        website_url="https://WWW.Acme.Example/contact",
+        phone_e164="+971 50 123 4567",
+        city=" Dubai ",
+        city_geoname_id=292223,
+        address=" 1   Main Street ",
+        lat=25.1,
+        lng=55.2,
+        maps_url="https://maps.example/acme",
+    )
+
+    assert business_id == "33333333-3333-3333-3333-333333333333"
+    query, args = conn.fetchrow_calls[0]
+    assert "on conflict do nothing" in query
+    assert args == (
+        "Acme Ltd",
+        "acme.example",
+        "https://WWW.Acme.Example/contact",
+        "places/abc",
+        "CH-1",
+        "companies_house",
+        "AE",
+        "Dubai",
+        292223,
+        "CLINICS",
+        "+971501234567",
+        "1 Main Street",
+        25.1,
+        55.2,
+        "https://maps.example/acme",
+    )
+
+
+@pytest.mark.asyncio
+async def test_insert_business_if_absent_returns_none_on_unique_conflict() -> None:
+    conn = FakeWriteConnection(fetchrow_result=None)
+
+    business_id = await repository.insert_business_if_absent(
+        conn,
+        name="Acme",
+        source="companies_house",
+        country="AE",
+        niche="CLINICS",
+        external_ref="CH-1",
+    )
+
+    assert business_id is None
+
+
+@pytest.mark.asyncio
+async def test_insert_business_if_absent_rejects_invalid_phone() -> None:
+    conn = FakeWriteConnection()
+
+    with pytest.raises(ValueError, match="phone_e164"):
+        await repository.insert_business_if_absent(
+            conn,
+            name="Acme",
+            source="companies_house",
+            country="AE",
+            niche="CLINICS",
+            external_ref="CH-1",
+            phone_e164="050 123 4567",
+        )
