@@ -1,5 +1,5 @@
 
-"""Search job leads export endpoints.
+"""Search job leads and export endpoints.
 
 OWNER: Mervat Gomaa.
 """
@@ -12,8 +12,14 @@ import asyncpg
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 
-from app.core.deps import get_db, get_current_user
+from app.core.deps import get_current_user, get_db
 from app.modules.results import export as export_service
+from app.modules.results import service
+from app.modules.results.schemas import (
+    LeadFeedbackRequest,
+    LeadFeedbackResponse,
+    LeadListResponse,
+)
 
 
 router = APIRouter(tags=["Results"])
@@ -26,7 +32,9 @@ async def export_search_job(
     hot: bool | None = None,
     chatbot: Literal["YES", "NO", "UNKNOWN"] | None = None,
     wa_type: Literal["MANUAL", "AUTOMATED", "UNKNOWN"] | None = None,
-    sort: Literal["created_at", "confidence", "name", "hot_lead"] = "created_at",
+    sort: Literal[
+        "created_at", "confidence", "name", "hot_lead"
+    ] = "created_at",
     conn: asyncpg.Connection = Depends(get_db),
     current_user: dict = Depends(get_current_user),
 ):
@@ -128,3 +136,68 @@ async def export_search_job(
             "Content-Disposition": f'attachment; filename="{filename}"'
         },
     )
+
+
+@router.get(
+    "/v1/search-jobs/{job_id}/leads",
+    response_model=LeadListResponse,
+)
+async def get_job_leads(
+    job_id: UUID,
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    hot: bool | None = None,
+    chatbot: Literal["YES", "NO", "UNKNOWN"] | None = None,
+    wa_type: Literal["MANUAL", "AUTOMATED", "UNKNOWN"] | None = None,
+    sort: Literal[
+        "created_at", "confidence", "name", "hot_lead"
+    ] = "created_at",
+    conn: asyncpg.Connection = Depends(get_db),
+    current_user: dict = Depends(get_current_user),
+):
+    try:
+        return await service.list_leads(
+            conn=conn,
+            job_id=job_id,
+            user_id=UUID(str(current_user["id"])),
+            limit=limit,
+            offset=offset,
+            hot=hot,
+            chatbot=chatbot,
+            wa_type=wa_type,
+            sort=sort,
+        )
+    except LookupError:
+        raise HTTPException(
+            status_code=404,
+            detail="Search job not found",
+        )
+
+
+@router.post(
+    "/v1/leads/{lead_id}/feedback",
+    response_model=LeadFeedbackResponse,
+)
+async def submit_lead_feedback(
+    lead_id: UUID,
+    request: LeadFeedbackRequest,
+    conn: asyncpg.Connection = Depends(get_db),
+    current_user: dict = Depends(get_current_user),
+):
+    try:
+        return await service.submit_feedback(
+            conn=conn,
+            lead_id=lead_id,
+            user_id=UUID(str(current_user["id"])),
+            request=request,
+        )
+    except LookupError:
+        raise HTTPException(
+            status_code=404,
+            detail="Lead not found",
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail=str(exc),
+        )

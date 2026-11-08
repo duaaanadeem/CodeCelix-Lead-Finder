@@ -2,14 +2,15 @@
 from uuid import UUID
 
 import asyncpg
+from asyncpg.exceptions import UniqueViolationError
 
-from app.core.errors import AppError
+from app.core.arq import enqueue_search_job
+from app.core.errors import AppError, NotFoundError
 from app.modules.identity.quota import check_user_quota
 from app.modules.search import repository
+from app.modules.search.estimate import estimate_job_runtime
 from app.modules.search.schemas import CreateSearchJobRequest
-from app.core.errors import NotFoundError
-from app.core.arq import enqueue_search_job
-from asyncpg.exceptions import UniqueViolationError
+
 
 async def create_job(
     conn: asyncpg.Connection,
@@ -17,9 +18,11 @@ async def create_job(
     request: CreateSearchJobRequest,
 ) -> asyncpg.Record:
     """
-    Validate the request, check quota, and create a search job.
+    Validate the request, check quota, estimate runtime,
+    create a search job, and enqueue it.
     """
 
+    # Return the existing job when the same idempotency key is reused.
     if request.idempotency_key:
         existing_job = await repository.get_job_by_idempotency_key(
             conn,
@@ -30,12 +33,14 @@ async def create_job(
         if existing_job:
             return existing_job
 
+    # Check the user's remaining quota.
     await check_user_quota(
         conn,
         str(user_id),
         request.lead_count,
     )
 
+    # Create the search job.
     try:
         job = await repository.create_search_job(
             conn=conn,
@@ -67,6 +72,44 @@ async def create_job(
             code="INVALID_SEARCH_REQUEST",
             message=str(exc),
         ) from exc
+
+    # Estimate the expected search duration.
+    try:
+        estimate = await estimate_job_runtime(
+            conn=conn,
+            country=request.country,
+            niche=request.niche,
+            lead_count=request.lead_count,
+        )
+
+        await conn.execute(
+            """
+            UPDATE search_jobs
+            SET estimate_minutes_p50 = $2,
+                estimate_minutes_p90 = $3,
+                updated_at = NOW()
+            WHERE id = $1
+            """,
+            job["id"],
+            estimate["minutes_p50"],
+            estimate["minutes_p90"],
+        )
+
+        # Refresh the record so the returned job includes the estimates.
+        updated_job = await repository.get_search_job(
+            conn=conn,
+            job_id=job["id"],
+            user_id=user_id,
+        )
+
+        if updated_job is not None:
+            job = updated_job
+
+    except (asyncpg.PostgresError, ValueError, TypeError):
+        # Estimation is optional and must not prevent job creation.
+        pass
+
+    # Add the job to the ARQ queue.
     try:
         await enqueue_search_job(job["id"])
 
@@ -83,9 +126,6 @@ async def create_job(
         ) from exc
 
     return job
-
-
-
 
 
 async def get_job_history(
@@ -140,7 +180,6 @@ async def cancel_job(
         raise NotFoundError("Search job not found.")
 
     return updated_job
-
 
 
 async def get_job(

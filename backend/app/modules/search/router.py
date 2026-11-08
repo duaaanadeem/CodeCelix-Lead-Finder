@@ -1,26 +1,33 @@
 
+import asyncio
+import json
 from uuid import UUID
 
 import asyncpg
-from fastapi import APIRouter, Depends,Header, Request, status
-
-from app.core.deps import get_db, get_current_user
-from app.modules.search import service
-from app.modules.search.schemas import (
-    CreateSearchJobRequest,
-    SearchJobResponse,
-    SearchJobCreatedResponse,
+from fastapi import (
+    APIRouter,
+    Depends,
+    Header,
+    Query,
+    Request,
+    status,
 )
-
-import asyncio
-import json
-
 from fastapi.responses import StreamingResponse
 
-from app.modules.search import progress
 from app.core.db import get_db_pool
+from app.core.deps import get_current_user, get_db
+from app.modules.search import progress, service
+from app.modules.search.schemas import (
+    CreateSearchJobRequest,
+    SearchJobCreatedResponse,
+    SearchJobResponse,
+)
 
-router = APIRouter(prefix="/v1/search-jobs", tags=["Search Jobs"])
+
+router = APIRouter(
+    prefix="/v1/search-jobs",
+    tags=["Search Jobs"],
+)
 
 
 @router.post(
@@ -47,8 +54,8 @@ async def create_search_job(
 
 @router.get("", response_model=list[SearchJobResponse])
 async def get_search_history(
-    limit: int = 20,
-    offset: int = 0,
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
     conn: asyncpg.Connection = Depends(get_db),
     current_user: dict = Depends(get_current_user),
 ):
@@ -60,7 +67,10 @@ async def get_search_history(
     )
 
 
-@router.get("/{job_id}", response_model=SearchJobResponse)
+@router.get(
+    "/{job_id}",
+    response_model=SearchJobResponse,
+)
 async def get_search_job(
     job_id: UUID,
     conn: asyncpg.Connection = Depends(get_db),
@@ -73,7 +83,10 @@ async def get_search_job(
     )
 
 
-@router.post("/{job_id}/cancel", response_model=SearchJobResponse)
+@router.post(
+    "/{job_id}/cancel",
+    response_model=SearchJobResponse,
+)
 async def cancel_search_job(
     job_id: UUID,
     conn: asyncpg.Connection = Depends(get_db),
@@ -86,16 +99,19 @@ async def cancel_search_job(
     )
 
 
-
-
 @router.get("/{job_id}/events")
 async def stream_job_events(
     job_id: UUID,
     request: Request,
-    last_event_id: int = Header(default=0, alias="Last-Event-ID"),
+    last_event_id: int = Header(
+        default=0,
+        alias="Last-Event-ID",
+        ge=0,
+    ),
     conn: asyncpg.Connection = Depends(get_db),
     current_user: dict = Depends(get_current_user),
 ):
+    # Verify ownership before opening the event stream.
     await service.get_job(
         conn=conn,
         job_id=job_id,
@@ -140,5 +156,6 @@ async def stream_job_events(
         headers={
             "Cache-Control": "no-cache",
             "X-Accel-Buffering": "no",
+            "Connection": "keep-alive",
         },
     )
