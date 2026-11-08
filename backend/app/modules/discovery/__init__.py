@@ -1,9 +1,10 @@
 """PUBLIC API for business discovery module. OWNER: Muhammad Huzaifa Yousaf.
 
 Stages A and B expose schemas, provider abstraction, the Google Places provider,
-provider-selection/resilience primitives, pure fan-out planning, and pure
-deduplication/suppression matching. Database persistence, event handlers, and
-the worker entrypoint are implemented in later stages.
+provider-selection/resilience primitives, pure fan-out planning, pure
+deduplication/suppression matching, policy-gated business persistence, and the
+pure inspection handoff builder. Event handlers, worker/job wiring, and search
+orchestration remain in later stages.
 
 Exports are resolved lazily so importing pure modules (for example
 ``discovery.resilience``) does not require optional provider dependencies.
@@ -55,6 +56,8 @@ _EXPORTS: dict[str, tuple[str, str]] = {
     "FanoutSettings": (".fanout", "FanoutSettings"),
     "GOOGLE_PLACES_MAX_PAGE_SIZE": (".fanout", "GOOGLE_PLACES_MAX_PAGE_SIZE"),
     "GOOGLE_PLACES_RESULT_CEILING": (".fanout", "GOOGLE_PLACES_RESULT_CEILING"),
+    "GridSettings": (".fanout", "GridSettings"),
+    "GridTileRecord": (".fanout", "GridTileRecord"),
     "KeywordRecord": (".fanout", "KeywordRecord"),
     "PageRequest": (".fanout", "PageRequest"),
     "PlannedQuery": (".fanout", "PlannedQuery"),
@@ -62,8 +65,40 @@ _EXPORTS: dict[str, tuple[str, str]] = {
     "SUPPORTED_LANGUAGES": (".fanout", "SUPPORTED_LANGUAGES"),
     "advance_cursor": (".fanout", "advance_cursor"),
     "expand_queries": (".fanout", "expand_queries"),
+    "grid_tiles_for_city": (".fanout", "grid_tiles_for_city"),
     "next_page_request": (".fanout", "next_page_request"),
     "start_cursor": (".fanout", "start_cursor"),
+    # Market integration
+    "MarketInputError": (".market", "MarketInputError"),
+    "MarketSnapshot": (".market", "MarketSnapshot"),
+    "city_from_market": (".market", "city_from_market"),
+    "district_from_market": (".market", "district_from_market"),
+    "load_market_inputs": (".market", "load_market_inputs"),
+    # Business persistence
+    "BusinessPersistenceOutcome": (".persistence", "BusinessPersistenceOutcome"),
+    "BusinessPersistencePlan": (".persistence", "BusinessPersistencePlan"),
+    "BusinessPersistenceResult": (".persistence", "BusinessPersistenceResult"),
+    "BusinessPersistenceStatus": (".persistence", "BusinessPersistenceStatus"),
+    "persist_business_candidate": (".persistence", "persist_business_candidate"),
+    "persist_candidate": (".persistence", "persist_candidate"),
+    "prepare_business_persistence": (".persistence", "prepare_business_persistence"),
+    # Inspection handoff
+    "InspectionHandoff": (".handoff", "InspectionHandoff"),
+    "build_handoff": (".handoff", "build_handoff"),
+    "build_inspection_handoff": (".handoff", "build_inspection_handoff"),
+    # Service orchestration
+    "CandidateAssessment": (".service", "CandidateAssessment"),
+    "DiscoveryJobCandidateResult": (".service", "DiscoveryJobCandidateResult"),
+    "DiscoveryJobReport": (".service", "DiscoveryJobReport"),
+    "DiscoveryQueryError": (".service", "DiscoveryQueryError"),
+    "DiscoveryReport": (".service", "DiscoveryReport"),
+    "assess_candidate": (".service", "assess_candidate"),
+    "assess_candidates": (".service", "assess_candidates"),
+    "build_default_registry": (".service", "build_default_registry"),
+    "build_google_places_registry": (".service", "build_google_places_registry"),
+    "discover": (".service", "discover"),
+    "run_discovery": (".service", "run_discovery"),
+    "run_discovery_for_job": (".service", "run_discovery_for_job"),
     # Deduplication
     "CandidateLike": (".dedup", "CandidateLike"),
     "DedupResult": (".dedup", "DedupResult"),
