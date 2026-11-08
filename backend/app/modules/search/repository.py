@@ -5,7 +5,6 @@ from uuid import UUID
 
 import asyncpg
 
-from app.modules.discovery.dedup import MatchKind
 
 
 async def create_search_job(
@@ -225,96 +224,30 @@ async def mark_job_enqueue_failed(
 async def save_discovery_candidates(
     conn: asyncpg.Connection,
     job_id: UUID,
-    assessments: list,
+    candidates: list,
 ) -> dict[str, int]:
-    """Persist safely matched discovery candidates for a search job."""
+    """
+    Link Discovery-persisted businesses to a search job.
+
+    Discovery owns business persistence.
+    Search only inserts job_candidates using returned business IDs.
+    """
 
     saved = 0
     skipped = 0
 
     async with conn.transaction():
-        for assessment in assessments:
-            if assessment.is_suppressed:
+        for result in candidates:
+            business_id = result.business_id
+
+            # Discovery may return candidates that could not be persisted.
+            if business_id is None:
                 skipped += 1
                 continue
 
-            dedup = assessment.dedup
+            candidate = result.candidate
 
-            if dedup is None or dedup.kind not in {
-                MatchKind.NEW,
-                MatchKind.MATCHED,
-            }:
-                skipped += 1
-                continue
-
-            candidate = assessment.candidate
-
-            if dedup.kind is MatchKind.MATCHED:
-                if dedup.business is None:
-                    skipped += 1
-                    continue
-
-                business_id = UUID(dedup.business.business_id)
-
-            else:
-                if not any((
-                    candidate.canonical_domain,
-                    candidate.place_id,
-                    candidate.external_ref,
-                    candidate.phone_e164,
-                )):
-                    skipped += 1
-                    continue
-
-                business_id = await conn.fetchval(
-                    """
-                    INSERT INTO businesses (
-                        name,
-                        canonical_domain,
-                        website_url,
-                        place_id,
-                        external_ref,
-                        source,
-                        country,
-                        city,
-                        city_geoname_id,
-                        niche,
-                        phone_e164,
-                        address,
-                        lat,
-                        lng,
-                        maps_url
-                    )
-                    VALUES (
-                        $1, $2, $3, $4, $5, $6, $7, $8,
-                        $9, $10, $11, $12, $13, $14, $15
-                    )
-                    ON CONFLICT DO NOTHING
-                    RETURNING id
-                    """,
-                    candidate.name,
-                    candidate.canonical_domain,
-                    candidate.website_url,
-                    candidate.place_id,
-                    candidate.external_ref,
-                    candidate.source,
-                    candidate.country,
-                    candidate.city,
-                    candidate.city_geoname_id,
-                    candidate.niche,
-                    candidate.phone_e164,
-                    candidate.address,
-                    candidate.lat,
-                    candidate.lng,
-                    candidate.maps_url,
-                )
-
-                # A concurrent worker may have inserted the same business.
-                if business_id is None:
-                    skipped += 1
-                    continue
-
-            result = await conn.execute(
+            insert_result = await conn.execute(
                 """
                 INSERT INTO job_candidates (
                     job_id,
@@ -326,11 +259,16 @@ async def save_discovery_candidates(
                 ON CONFLICT (job_id, business_id) DO NOTHING
                 """,
                 job_id,
-                business_id,
+                UUID(str(business_id)),
                 candidate.city_geoname_id,
             )
 
-            if result.endswith("1"):
+            if insert_result.endswith("1"):
                 saved += 1
+            else:
+                skipped += 1
 
-    return {"saved": saved, "skipped": skipped}
+    return {
+        "saved": saved,
+        "skipped": skipped,
+    }
