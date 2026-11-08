@@ -88,6 +88,8 @@ _EXPORTS: dict[str, tuple[str, str]] = {
     "build_inspection_handoff": (".handoff", "build_inspection_handoff"),
     # Service orchestration
     "CandidateAssessment": (".service", "CandidateAssessment"),
+    "DiscoveryJobCandidateResult": (".service", "DiscoveryJobCandidateResult"),
+    "DiscoveryJobReport": (".service", "DiscoveryJobReport"),
     "DiscoveryQueryError": (".service", "DiscoveryQueryError"),
     "DiscoveryReport": (".service", "DiscoveryReport"),
     "assess_candidate": (".service", "assess_candidate"),
@@ -96,6 +98,7 @@ _EXPORTS: dict[str, tuple[str, str]] = {
     "build_google_places_registry": (".service", "build_google_places_registry"),
     "discover": (".service", "discover"),
     "run_discovery": (".service", "run_discovery"),
+    "run_discovery_for_job": (".service", "run_discovery_for_job"),
     # Deduplication
     "CandidateLike": (".dedup", "CandidateLike"),
     "DedupResult": (".dedup", "DedupResult"),

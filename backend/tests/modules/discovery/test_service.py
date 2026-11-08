@@ -3,29 +3,48 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+from uuid import UUID
 
 import pytest
 
 from app.modules.discovery import repository, service
 from app.modules.discovery.dedup import (
+    DedupResult,
     ExistingBusiness,
+    MatchKind,
     SuppressionEntry,
+    SuppressionResult,
     suppression_hash,
 )
 from app.modules.discovery.fanout import (
     CityRecord,
+    DiscoveryScope,
     FanoutSettings,
     GridSettings,
     KeywordRecord,
 )
 from app.modules.discovery.market import MarketSnapshot
+from app.modules.discovery.persistence import (
+    BusinessPersistenceOutcome,
+    BusinessPersistenceStatus,
+)
 from app.modules.discovery.providers.base import (
     DiscoveryProvider,
     ProviderMetadata,
     ProviderRateLimitError,
 )
 from app.modules.discovery.providers.registry import ProviderRegistry
-from app.modules.discovery.schemas import Candidate, DiscoveryQuery, ProviderPage
+from app.modules.discovery.schemas import (
+    Candidate,
+    DiscoveryQuery,
+    DiscoveryStats,
+    ProviderPage,
+)
+
+_JOB_ID = "11111111-1111-1111-1111-111111111111"
+_BUSINESS_ONE = "22222222-2222-2222-2222-222222222222"
+_BUSINESS_TWO = "33333333-3333-3333-3333-333333333333"
+_BUSINESS_THREE = "44444444-4444-4444-4444-444444444444"
 
 
 class FakeProvider(DiscoveryProvider):
@@ -76,6 +95,148 @@ def _registry(provider: FakeProvider) -> ProviderRegistry:
     registry = ProviderRegistry()
     registry.register_provider("fake", lambda: provider)
     return registry
+
+
+class _FakeTransaction:
+    def __init__(self, connection: "_FakeConnection") -> None:
+        self.connection = connection
+
+    async def __aenter__(self) -> "_FakeConnection":
+        return self.connection
+
+    async def __aexit__(self, *args) -> None:
+        return None
+
+
+class _FakeConnection:
+    def transaction(self) -> _FakeTransaction:
+        return _FakeTransaction(self)
+
+
+def _job_candidate(name: str, **overrides) -> Candidate:
+    values = {
+        "name": name,
+        "source": "companies_house",
+        "external_ref": f"REF-{name}",
+        "country": "AE",
+        "city": "Dubai",
+        "niche": "CLINICS",
+    }
+    values.update(overrides)
+    return Candidate(**values)
+
+
+def _job_assessment(
+    candidate: Candidate,
+    *,
+    existing: ExistingBusiness | None = None,
+    suppressed: bool = False,
+) -> service.CandidateAssessment:
+    suppression = SuppressionResult(())
+    if suppressed:
+        digest = suppression_hash("PLACE_ID", candidate.place_id)
+        assert digest is not None
+        suppression = SuppressionResult((SuppressionEntry("PLACE_ID", digest),))
+
+    if existing is not None:
+        dedup = DedupResult(
+            kind=MatchKind.MATCHED,
+            business=existing,
+            matches=(existing,),
+            key_matches=(),
+            reason="matched an existing business",
+        )
+    else:
+        dedup = DedupResult(
+            kind=MatchKind.NEW,
+            business=None,
+            matches=(),
+            key_matches=(),
+            reason="no existing business matched",
+        )
+    return service.CandidateAssessment(candidate, suppression, dedup)
+
+
+def _job_report(
+    *assessments: service.CandidateAssessment,
+    country: str = "AE",
+    niche: str = "CLINICS",
+) -> service.DiscoveryReport:
+    return service.DiscoveryReport(
+        scope=DiscoveryScope(country, niche),
+        queries=(),
+        candidates=tuple(assessments),
+        stats=DiscoveryStats(),
+    )
+
+
+def _patch_job_run(monkeypatch, report: service.DiscoveryReport) -> list[dict]:
+    calls: list[dict] = []
+
+    async def fake_run_discovery(*args, **kwargs):
+        calls.append({"args": args, "kwargs": kwargs})
+        return report
+
+    monkeypatch.setattr(service, "run_discovery", fake_run_discovery)
+    return calls
+
+
+def _patch_job_persistence(
+    monkeypatch,
+    outcomes: dict[str, BusinessPersistenceOutcome],
+) -> list[dict]:
+    calls: list[dict] = []
+
+    async def fake_persist(
+        conn,
+        candidate,
+        *,
+        country,
+        niche,
+        city=None,
+        city_geoname_id=None,
+    ):
+        calls.append(
+            {
+                "candidate": candidate,
+                "country": country,
+                "niche": niche,
+                "city": city,
+                "city_geoname_id": city_geoname_id,
+            }
+        )
+        return outcomes[candidate.name]
+
+    monkeypatch.setattr(service, "persist_business_candidate", fake_persist)
+    return calls
+
+
+def _patch_job_repository(
+    monkeypatch,
+    *,
+    existing_by_place: dict[str, tuple[ExistingBusiness, ...]] | None = None,
+) -> dict:
+    calls: dict = {"insert": []}
+    existing_by_place = existing_by_place or {}
+
+    async def fake_suppression(conn, candidate):
+        return []
+
+    async def fake_find(conn, candidate, *, include_external_ref=True):
+        return list(existing_by_place.get(candidate.place_id, ()))
+
+    async def fake_insert(conn, **kwargs):
+        calls["insert"].append(kwargs)
+        return None
+
+    async def fake_conflict(conn, **kwargs):
+        return []
+
+    monkeypatch.setattr(repository, "load_suppression_entries", fake_suppression)
+    monkeypatch.setattr(repository, "find_matching_businesses", fake_find)
+    monkeypatch.setattr(repository, "insert_business_if_absent", fake_insert)
+    monkeypatch.setattr(repository, "find_businesses_by_strong_identity", fake_conflict)
+    return calls
 
 
 @pytest.mark.asyncio
@@ -211,3 +372,306 @@ def test_build_google_places_registry_uses_injected_key() -> None:
         service.build_google_places_registry(
             settings_obj=SimpleNamespace(GOOGLE_PLACES_API_KEY=None)
         )
+
+
+@pytest.mark.parametrize("job_id", ["not-a-uuid", "", None])
+@pytest.mark.asyncio
+async def test_run_discovery_for_job_rejects_invalid_job_id(
+    monkeypatch,
+    job_id,
+) -> None:
+    async def fail_discovery(*args, **kwargs):
+        raise AssertionError("discovery must not run with an invalid job id")
+
+    monkeypatch.setattr(service, "run_discovery", fail_discovery)
+
+    with pytest.raises(ValueError, match="job_id"):
+        await service.run_discovery_for_job(
+            None,
+            job_id=job_id,
+            country="AE",
+            niche="CLINICS",
+        )
+
+
+@pytest.mark.asyncio
+async def test_run_discovery_for_job_returns_empty_report_and_normalizes_job_id(
+    monkeypatch,
+) -> None:
+    report = _job_report()
+    calls = _patch_job_run(monkeypatch, report)
+    registry = object()
+    fanout_settings = FanoutSettings(max_queries=5)
+    grid_settings = GridSettings(radius_km=5, tiles_per_axis=2)
+
+    async def fail_persistence(*args, **kwargs):
+        raise AssertionError("empty reports must not persist candidates")
+
+    monkeypatch.setattr(service, "persist_business_candidate", fail_persistence)
+
+    result = await service.run_discovery_for_job(
+        None,
+        job_id=_JOB_ID,
+        country="ae",
+        niche="clinics",
+        city_ids=[292223],
+        all_cities=True,
+        registry=registry,
+        fanout_settings=fanout_settings,
+        grid_settings=grid_settings,
+    )
+
+    assert result.job_id == UUID(_JOB_ID)
+    assert result.discovery is report
+    assert result.candidates == ()
+    assert result.business_ids == ()
+    assert result.inspection_handoffs == ()
+    assert result.inspectable == ()
+    assert result.blocked == ()
+    assert calls == [
+        {
+            "args": (None,),
+            "kwargs": {
+                "country": "ae",
+                "niche": "clinics",
+                "city_ids": [292223],
+                "all_cities": True,
+                "registry": registry,
+                "provider": None,
+                "fanout_settings": fanout_settings,
+                "grid_settings": grid_settings,
+            },
+        }
+    ]
+
+
+@pytest.mark.asyncio
+async def test_run_discovery_for_job_processes_every_candidate_in_order(
+    monkeypatch,
+) -> None:
+    created = _job_candidate(
+        "Created",
+        country="US",
+        niche="OTHER",
+        city="Dubai",
+        city_geoname_id=292223,
+    )
+    existing = _job_candidate(
+        "Existing",
+        source="google_places",
+        place_id="p-existing",
+        external_ref=None,
+    )
+    suppressed = _job_candidate(
+        "Suppressed",
+        source="google_places",
+        place_id="p-suppressed",
+        external_ref=None,
+    )
+    unresolved = _job_candidate(
+        "Unresolved",
+        source="google_places",
+        place_id="p-unresolved",
+        external_ref=None,
+    )
+    blocked = _job_candidate(
+        "Blocked",
+        source="google_places",
+        place_id="p-blocked",
+        external_ref=None,
+    )
+    existing_business = ExistingBusiness(_BUSINESS_TWO, place_id="p-existing")
+    report = _job_report(
+        _job_assessment(created),
+        _job_assessment(existing, existing=existing_business),
+        _job_assessment(suppressed, suppressed=True),
+        _job_assessment(unresolved),
+        _job_assessment(blocked),
+    )
+    _patch_job_run(monkeypatch, report)
+    calls = _patch_job_persistence(
+        monkeypatch,
+        {
+            "Created": BusinessPersistenceOutcome(
+                status=BusinessPersistenceStatus.CREATED,
+                business_id=_BUSINESS_ONE,
+            ),
+            "Existing": BusinessPersistenceOutcome(
+                status=BusinessPersistenceStatus.EXISTING,
+                business_id=_BUSINESS_TWO,
+                match_kind=MatchKind.MATCHED,
+                matched_business_ids=(_BUSINESS_TWO,),
+            ),
+            "Suppressed": BusinessPersistenceOutcome(
+                status=BusinessPersistenceStatus.SUPPRESSED,
+            ),
+            "Unresolved": BusinessPersistenceOutcome(
+                status=BusinessPersistenceStatus.UNRESOLVED,
+                match_kind=MatchKind.PHONE_ONLY,
+                matched_business_ids=(_BUSINESS_THREE,),
+            ),
+            "Blocked": BusinessPersistenceOutcome(
+                status=BusinessPersistenceStatus.BLOCKED,
+                blockers=("google_places_terms_allow_permanent_place_id_only",),
+            ),
+        },
+    )
+
+    result = await service.run_discovery_for_job(
+        None,
+        job_id=_JOB_ID,
+        country="AE",
+        niche="CLINICS",
+    )
+
+    assert [call["candidate"].name for call in calls] == [
+        "Created",
+        "Existing",
+        "Suppressed",
+        "Unresolved",
+        "Blocked",
+    ]
+    assert calls[0]["country"] == "AE"
+    assert calls[0]["niche"] == "CLINICS"
+    assert calls[0]["city"] == "Dubai"
+    assert calls[0]["city_geoname_id"] == 292223
+    assert [item.persistence_outcome.status for item in result.candidates] == [
+        BusinessPersistenceStatus.CREATED,
+        BusinessPersistenceStatus.EXISTING,
+        BusinessPersistenceStatus.SUPPRESSED,
+        BusinessPersistenceStatus.UNRESOLVED,
+        BusinessPersistenceStatus.BLOCKED,
+    ]
+    assert result.business_ids == (_BUSINESS_ONE, _BUSINESS_TWO)
+    assert len(result.inspection_handoffs) == 2
+    assert result.inspection_handoffs[0] == {
+        "job_id": _JOB_ID,
+        "business_id": _BUSINESS_ONE,
+        "name": "Created",
+        "website_url": None,
+        "phone_e164": None,
+        "country": "AE",
+        "city": "Dubai",
+        "niche": "CLINICS",
+        "source": "companies_house",
+        "discovered_links": [],
+    }
+    assert result.inspection_handoffs[1]["business_id"] == _BUSINESS_TWO
+    assert [item.candidate.name for item in result.inspectable] == [
+        "Created",
+        "Existing",
+    ]
+    assert [item.candidate.name for item in result.blocked] == [
+        "Suppressed",
+        "Unresolved",
+        "Blocked",
+    ]
+    assert result.candidates[-1].blockers == (
+        "google_places_terms_allow_permanent_place_id_only",
+    )
+    assert result.candidates[0].candidate.country == "US"
+    assert result.candidates[0].candidate.niche == "OTHER"
+
+
+@pytest.mark.asyncio
+async def test_run_discovery_for_job_continues_after_handoff_validation_error(
+    monkeypatch,
+) -> None:
+    missing_city = _job_candidate("Missing City", city=None)
+    valid = _job_candidate("Valid")
+    report = _job_report(
+        _job_assessment(missing_city),
+        _job_assessment(valid),
+    )
+    _patch_job_run(monkeypatch, report)
+    _patch_job_persistence(
+        monkeypatch,
+        {
+            "Missing City": BusinessPersistenceOutcome(
+                status=BusinessPersistenceStatus.CREATED,
+                business_id=_BUSINESS_ONE,
+            ),
+            "Valid": BusinessPersistenceOutcome(
+                status=BusinessPersistenceStatus.CREATED,
+                business_id=_BUSINESS_TWO,
+            ),
+        },
+    )
+
+    result = await service.run_discovery_for_job(
+        None,
+        job_id=_JOB_ID,
+        country="AE",
+        niche="CLINICS",
+    )
+
+    failed, succeeded = result.candidates
+    assert failed.inspection_handoff is None
+    assert failed.handoff_error is not None
+    assert "city" in failed.handoff_error.lower()
+    assert failed.can_inspect is False
+    assert failed.blockers == ("inspection_handoff_invalid",)
+    assert succeeded.inspection_handoff is not None
+    assert succeeded.can_inspect is True
+    assert result.business_ids == (_BUSINESS_ONE, _BUSINESS_TWO)
+    assert [handoff["business_id"] for handoff in result.inspection_handoffs] == [
+        _BUSINESS_TWO
+    ]
+
+
+@pytest.mark.asyncio
+async def test_run_discovery_for_job_keeps_google_only_candidate_blocked(
+    monkeypatch,
+) -> None:
+    new_google = _job_candidate(
+        "Google New",
+        source="google_places",
+        place_id="p-new",
+        external_ref=None,
+    )
+    existing_google = _job_candidate(
+        "Google Existing",
+        source="google_places",
+        place_id="p-existing",
+        external_ref=None,
+    )
+    existing_business = ExistingBusiness(_BUSINESS_ONE, place_id="p-existing")
+    report = _job_report(
+        _job_assessment(new_google),
+        _job_assessment(existing_google, existing=existing_business),
+    )
+    _patch_job_run(monkeypatch, report)
+    calls = _patch_job_repository(
+        monkeypatch,
+        existing_by_place={"p-existing": (existing_business,)},
+    )
+
+    result = await service.run_discovery_for_job(
+        _FakeConnection(),
+        job_id=_JOB_ID,
+        country="AE",
+        niche="CLINICS",
+    )
+
+    blocked, reused = result.candidates
+    assert blocked.persistence_outcome.status is BusinessPersistenceStatus.BLOCKED
+    assert blocked.business_id is None
+    assert blocked.inspection_handoff is None
+    assert "google_places_terms_allow_permanent_place_id_only" in blocked.blockers
+    assert reused.persistence_outcome.status is BusinessPersistenceStatus.EXISTING
+    assert reused.business_id == _BUSINESS_ONE
+    assert reused.can_inspect is True
+    assert reused.inspection_handoff is not None
+    assert reused.inspection_handoff["business_id"] == _BUSINESS_ONE
+    assert reused.inspection_handoff["source"] == "google_places"
+    assert result.business_ids == (_BUSINESS_ONE,)
+    assert len(result.inspection_handoffs) == 1
+    assert calls["insert"] == []
+
+
+def test_job_orchestration_public_exports() -> None:
+    import app.modules.discovery as discovery
+
+    assert discovery.DiscoveryJobCandidateResult is service.DiscoveryJobCandidateResult
+    assert discovery.DiscoveryJobReport is service.DiscoveryJobReport
+    assert discovery.run_discovery_for_job is service.run_discovery_for_job
