@@ -28,7 +28,9 @@ async def inspect_business(request: InspectionRequest) -> tuple[InspectionResult
         cached_values["signals"] = DetectedSignals.model_validate(
             cached_values.get("signals") or {}
         )
-        return InspectionResult.model_validate(cached_values), inspection_id
+        result = InspectionResult.model_validate(cached_values)
+        await _publish_inspection_event(request, result, inspection_id)
+        return result, inspection_id
 
     started = monotonic()
     if request.website_url is None:
@@ -85,6 +87,15 @@ async def inspect_business(request: InspectionRequest) -> tuple[InspectionResult
             result = _failed_result(request, "ERROR", str(exc))
     result.duration_ms = round((monotonic() - started) * 1000)
     inspection_id = await insert_inspection(result)
+    await _publish_inspection_event(request, result, inspection_id)
+    return result, inspection_id
+
+
+async def _publish_inspection_event(
+    request: InspectionRequest,
+    result: InspectionResult,
+    inspection_id: str,
+) -> None:
     await publish_event(
         "business.inspected",
         BusinessInspectedEvent(
@@ -99,7 +110,6 @@ async def inspect_business(request: InspectionRequest) -> tuple[InspectionResult
             confidence=result.confidence,
         ).model_dump(mode="json"),
     )
-    return result, inspection_id
 
 
 def _failed_result(
