@@ -12,6 +12,7 @@ from app.core.redis import init_redis, close_redis
 from app.core.logging import setup_logging, logger
 from app.core.errors import AppError, app_error_handler
 from app.modules.identity import auth_router, admin_router
+from app.modules.market import market_router, market_admin_router
 
 
 @asynccontextmanager
@@ -69,6 +70,8 @@ def create_app() -> FastAPI:
     # Mount Identity & Auth routers
     app.include_router(auth_router)
     app.include_router(admin_router)
+    app.include_router(market_router)
+    app.include_router(market_admin_router)
 
     # Mount Market router (Omaima)
     try:

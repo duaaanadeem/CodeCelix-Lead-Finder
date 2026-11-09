@@ -62,6 +62,7 @@ def test_candidate_handles_missing_optional_fields() -> None:
     assert candidate.lat is None
     assert candidate.lng is None
     assert candidate.has_dedup_key is True
+    assert candidate.external_ref is None
     assert candidate.dedup_keys() == ("place:p2",)
 
 

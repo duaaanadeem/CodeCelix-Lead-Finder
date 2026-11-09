@@ -1,1 +1,161 @@
-"""POST/GET /v1/search-jobs, GET /{id}, POST /{id}/cancel, GET /{id}/events (SSE). OWNER: Mervat."""
+
+import asyncio
+import json
+from uuid import UUID
+
+import asyncpg
+from fastapi import (
+    APIRouter,
+    Depends,
+    Header,
+    Query,
+    Request,
+    status,
+)
+from fastapi.responses import StreamingResponse
+
+from app.core.db import get_db_pool
+from app.core.deps import get_current_user, get_db
+from app.modules.search import progress, service
+from app.modules.search.schemas import (
+    CreateSearchJobRequest,
+    SearchJobCreatedResponse,
+    SearchJobResponse,
+)
+
+
+router = APIRouter(
+    prefix="/v1/search-jobs",
+    tags=["Search Jobs"],
+)
+
+
+@router.post(
+    "",
+    response_model=SearchJobCreatedResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_search_job(
+    request: CreateSearchJobRequest,
+    conn: asyncpg.Connection = Depends(get_db),
+    current_user: dict = Depends(get_current_user),
+):
+    job = await service.create_job(
+        conn=conn,
+        user_id=UUID(str(current_user["id"])),
+        request=request,
+    )
+
+    return {
+        "job": job,
+        "message": "Search job created successfully",
+    }
+
+
+@router.get("", response_model=list[SearchJobResponse])
+async def get_search_history(
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    conn: asyncpg.Connection = Depends(get_db),
+    current_user: dict = Depends(get_current_user),
+):
+    return await service.get_job_history(
+        conn=conn,
+        user_id=UUID(str(current_user["id"])),
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get(
+    "/{job_id}",
+    response_model=SearchJobResponse,
+)
+async def get_search_job(
+    job_id: UUID,
+    conn: asyncpg.Connection = Depends(get_db),
+    current_user: dict = Depends(get_current_user),
+):
+    return await service.get_job(
+        conn=conn,
+        job_id=job_id,
+        user_id=UUID(str(current_user["id"])),
+    )
+
+
+@router.post(
+    "/{job_id}/cancel",
+    response_model=SearchJobResponse,
+)
+async def cancel_search_job(
+    job_id: UUID,
+    conn: asyncpg.Connection = Depends(get_db),
+    current_user: dict = Depends(get_current_user),
+):
+    return await service.cancel_job(
+        conn=conn,
+        job_id=job_id,
+        user_id=UUID(str(current_user["id"])),
+    )
+
+
+@router.get("/{job_id}/events")
+async def stream_job_events(
+    job_id: UUID,
+    request: Request,
+    last_event_id: int = Header(
+        default=0,
+        alias="Last-Event-ID",
+        ge=0,
+    ),
+    conn: asyncpg.Connection = Depends(get_db),
+    current_user: dict = Depends(get_current_user),
+):
+    # Verify ownership before opening the event stream.
+    await service.get_job(
+        conn=conn,
+        job_id=job_id,
+        user_id=UUID(str(current_user["id"])),
+    )
+
+    pool = get_db_pool()
+
+    async def event_stream():
+        cursor = last_event_id
+
+        while not await request.is_disconnected():
+            async with pool.acquire() as stream_conn:
+                events = await progress.get_job_events(
+                    conn=stream_conn,
+                    job_id=job_id,
+                    last_event_id=cursor,
+                )
+
+            for event in events:
+                cursor = event["id"]
+
+                payload = json.dumps(
+                    event["payload"],
+                    default=str,
+                )
+
+                yield (
+                    f"id: {event['id']}\n"
+                    f"event: {event['type']}\n"
+                    f"data: {payload}\n\n"
+                )
+
+            if not events:
+                yield ": keep-alive\n\n"
+
+            await asyncio.sleep(2)
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+            "Connection": "keep-alive",
+        },
+    )
