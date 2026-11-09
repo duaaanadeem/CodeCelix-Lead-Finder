@@ -4,10 +4,13 @@ THE shared contract across all modules and async worker queues.
 OWNER: Muhammad Ali (Database & Auth)
 """
 
+import json
 from datetime import datetime, timezone
 from typing import Any
 import uuid
 from pydantic import BaseModel, Field
+from app.core.logging import logger
+from app.core.redis import get_redis
 
 
 class BaseEvent(BaseModel):
@@ -61,6 +64,13 @@ class SearchJobFinishedEvent(BaseEvent):
 
 
 async def publish_event(event_name: str, payload: dict[str, Any], redis_client=None) -> None:
-    """Publish a domain event to Redis or log in dev mode."""
-    # In full async pipeline, this dispatches to Redis pub/sub or stream
-    pass
+    """Publish a domain event to Redis pub/sub channel or log in dev mode."""
+    channel = f"events:{event_name}"
+    message = json.dumps(payload, default=str)
+    try:
+        r = redis_client or get_redis()
+        await r.publish(channel, message)
+        logger.debug("Event published to Redis", event=event_name, channel=channel)
+    except Exception as exc:
+        # Fallback to structured logging if Redis is unavailable or uninitialized
+        logger.info("Event emitted (in-memory/dev)", event=event_name, channel=channel, error=str(exc))

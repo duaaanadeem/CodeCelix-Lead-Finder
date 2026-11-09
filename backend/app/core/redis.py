@@ -26,7 +26,8 @@ async def close_redis() -> None:
 
 
 def get_redis() -> Redis:
-    """Get the active Redis client."""
+    """Get the active Redis client (lazily initialized if not already started)."""
+    global _redis
     if _redis is None:
-        raise RuntimeError("Redis client uninitialized. Call init_redis() first.")
+        _redis = from_url(settings.REDIS_URL, decode_responses=True)
     return _redis

@@ -31,7 +31,7 @@ class _CandidateStub:
 
 
 def _candidate(**overrides) -> Candidate:
-    return Candidate(name="Acme Clinic", source="google_places", **overrides)
+    payload = {"name": "Acme Clinic", "source": "google_places"}; payload.update(overrides); return Candidate(**payload)
 
 
 def test_place_id_match() -> None:
