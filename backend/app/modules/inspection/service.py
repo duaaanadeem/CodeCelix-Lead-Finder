@@ -82,10 +82,24 @@ async def inspect_business(request: InspectionRequest) -> tuple[InspectionResult
                 html_snapshot_uri=await save_html_snapshot(page.html),
             )
         except httpx.TimeoutException:
-            result = _failed_result(request, "TIMEOUT", "request timed out")
-        except (httpx.HTTPError, OSError, ValueError) as exc:
+            raise
+        except (httpx.NetworkError, OSError):
+            raise
+        except ValueError as exc:
             result = _failed_result(request, "ERROR", str(exc))
     result.duration_ms = round((monotonic() - started) * 1000)
+    inspection_id = await insert_inspection(result)
+    await _publish_inspection_event(request, result, inspection_id)
+    return result, inspection_id
+
+
+async def persist_failed_inspection(
+    request: InspectionRequest,
+    detail: str,
+    status: str = "ERROR",
+) -> tuple[InspectionResult, str]:
+    """Persist and publish a terminal failure so it can be reconciled later."""
+    result = _failed_result(request, status, detail)
     inspection_id = await insert_inspection(result)
     await _publish_inspection_event(request, result, inspection_id)
     return result, inspection_id
