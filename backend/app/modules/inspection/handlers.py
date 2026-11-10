@@ -5,7 +5,7 @@ import asyncio
 import httpx
 
 from .schemas import InspectionRequest
-from .service import inspect_business
+from .service import inspect_business, persist_failed_inspection
 
 
 async def on_inspection_requested(ctx: dict, payload: dict) -> dict:
@@ -19,13 +19,10 @@ async def on_inspection_requested(ctx: dict, payload: dict) -> dict:
             last_error = exc
             if attempt < 2:
                 await asyncio.sleep(2**attempt)
-    fallback = {
-        "business_id": request.business_id,
-        "inspector_version": "1.0",
-        "status": "ERROR",
-        "status_detail": "inspection failed after three attempts",
-        "has_website": request.website_url is not None,
-        "chatbot_value": "UNKNOWN",
-        "wa_type": "UNKNOWN",
-    }
-    return {"inspection_id": None, "result": fallback}
+    status = "TIMEOUT" if isinstance(last_error, httpx.TimeoutException) else "ERROR"
+    result, inspection_id = await persist_failed_inspection(
+        request,
+        f"inspection failed after three attempts: {last_error}",
+        status,
+    )
+    return {"inspection_id": inspection_id, "result": result.model_dump(mode="json")}
