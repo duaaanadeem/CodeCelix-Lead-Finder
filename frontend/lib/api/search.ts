@@ -7,39 +7,11 @@ import type {
   Market,
   SearchJob,
 } from "@/types/search";
-import { COUNTRY_LABELS, estimateJob, FALLBACK_MARKETS, filterMockCities } from "@/lib/search-data";
-
-const API_BASE = (process.env.NEXT_PUBLIC_API_BASE_URL ?? "/api/v1").replace(/\/+$/, "");
+import { COUNTRY_LABELS } from "@/lib/search-data";
+import { api, authHeaders, buildApiUrl } from "@/lib/api/client";
 
 const TERMINAL_STATUSES = new Set<JobStatus>(["COMPLETED", "PARTIAL", "FAILED", "CANCELLED"]);
 const JOB_STATUSES = new Set<JobStatus>(["QUEUED", "RUNNING", "COMPLETED", "PARTIAL", "FAILED", "CANCELLED"]);
-
-class ApiError extends Error {
-  status: number;
-
-  constructor(method: string, path: string, status: number) {
-    super(`${method} ${path} failed (${status})`);
-    this.name = "ApiError";
-    this.status = status;
-  }
-}
-
-function buildUrl(path: string): string {
-  return `${API_BASE}${path.startsWith("/") ? path : `/${path}`}`;
-}
-
-function authHeaders(): Record<string, string> {
-  const headers: Record<string, string> = {};
-  if (typeof window === "undefined") return headers;
-
-  const token =
-    window.localStorage.getItem("access_token") ??
-    window.localStorage.getItem("auth_token") ??
-    window.localStorage.getItem("token");
-
-  if (token) headers.Authorization = `Bearer ${token}`;
-  return headers;
-}
 
 function asRecord(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
@@ -63,33 +35,13 @@ function makeId(): string {
 }
 
 async function apiGet(path: string): Promise<unknown> {
-  const response = await fetch(buildUrl(path), {
-    method: "GET",
-    headers: { ...authHeaders() },
-    credentials: "include",
-    cache: "no-store",
-  });
-  if (!response.ok) throw new ApiError("GET", path, response.status);
-  return response.json();
+  const { data } = await api.get(path, { headers: { "Cache-Control": "no-cache" } });
+  return data;
 }
 
-async function apiPost(
-  path: string,
-  body?: unknown,
-  extraHeaders: Record<string, string> = {},
-): Promise<unknown> {
-  const response = await fetch(buildUrl(path), {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      ...authHeaders(),
-      ...extraHeaders,
-    },
-    credentials: "include",
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  if (!response.ok) throw new ApiError("POST", path, response.status);
-  return response.json().catch(() => ({}));
+async function apiPost(path: string, body?: unknown): Promise<unknown> {
+  const { data } = await api.post(path, body);
+  return data;
 }
 
 function normalizeMarkets(payload: unknown): Market[] {
@@ -237,14 +189,8 @@ export function applyJobEvent(
 }
 
 export async function getMarkets(): Promise<Market[]> {
-  try {
-    const payload = await apiGet("/markets");
-    const markets = normalizeMarkets(payload);
-    if (markets.length > 0) return markets;
-  } catch (error) {
-    console.warn("Markets API unavailable, using bundled market data:", error);
-  }
-  return FALLBACK_MARKETS;
+  const payload = await apiGet("/markets");
+  return normalizeMarkets(payload);
 }
 
 export async function getCities(
@@ -257,47 +203,27 @@ export async function getCities(
   if (options.limit) params.set("limit", String(options.limit));
   const query = params.toString();
 
-  try {
-    const payload = await apiGet(`/markets/${country}/cities${query ? `?${query}` : ""}`);
-    return normalizeCities(payload, country);
-  } catch (error) {
-    console.warn("Cities API unavailable, using bundled city data:", error);
-    return filterMockCities(country, options);
-  }
+  const payload = await apiGet(`/markets/${country}/cities${query ? `?${query}` : ""}`);
+  return normalizeCities(payload, country);
 }
 
 export async function createSearchJob(
   request: CreateSearchJobRequest,
   idempotencyKey: string = makeId(),
 ): Promise<CreateSearchJobResult> {
-  try {
-    const payload = await apiPost("/search-jobs", request, { "Idempotency-Key": idempotencyKey });
-    const record = asRecord(asRecord(payload).job ?? payload);
-    const id = asString(record.id) ?? asString(record.job_id);
-    if (!id) throw new Error("Search job response did not include an id");
+  const payload = await apiPost("/search-jobs", {
+    ...request,
+    idempotency_key: idempotencyKey,
+  });
+  const record = asRecord(asRecord(payload).job ?? payload);
+  const id = asString(record.id) ?? asString(record.job_id);
+  if (!id) throw new Error("Search job response did not include an id");
 
-    return {
-      id,
-      status: normalizeStatus(record.status),
-      estimate: normalizeEstimate(record.estimate),
-    };
-  } catch (error) {
-    if (
-      error instanceof ApiError &&
-      error.status >= 400 &&
-      error.status < 500 &&
-      error.status !== 404
-    ) {
-      throw error;
-    }
-
-    console.warn("Search job API unavailable, running a local preview job:", error);
-    return {
-      id: makeId(),
-      status: "QUEUED",
-      estimate: estimateJob(request.country, request.niche, request.lead_count),
-    };
-  }
+  return {
+    id,
+    status: normalizeStatus(record.status),
+    estimate: normalizeEstimate(record.estimate),
+  };
 }
 
 export async function getSearchJob(jobId: string): Promise<SearchJob> {
@@ -306,14 +232,9 @@ export async function getSearchJob(jobId: string): Promise<SearchJob> {
 }
 
 export async function cancelSearchJob(jobId: string): Promise<{ id: string; status: JobStatus }> {
-  try {
-    const payload = await apiPost(`/search-jobs/${jobId}/cancel`);
-    const record = asRecord(payload);
-    return { id: asString(record.id) ?? jobId, status: normalizeStatus(record.status ?? "CANCELLED") };
-  } catch (error) {
-    console.warn("Cancel API unavailable, stopping the local preview job:", error);
-    return { id: jobId, status: "CANCELLED" };
-  }
+  const payload = await apiPost(`/search-jobs/${jobId}/cancel`);
+  const record = asRecord(payload);
+  return { id: asString(record.id) ?? jobId, status: normalizeStatus(record.status ?? "CANCELLED") };
 }
 
 interface JobEventHandlers {
@@ -327,7 +248,7 @@ export async function streamSearchJobEvents(
   jobId: string,
   handlers: JobEventHandlers,
 ): Promise<void> {
-  const response = await fetch(buildUrl(`/search-jobs/${jobId}/events`), {
+  const response = await fetch(buildApiUrl(`/search-jobs/${jobId}/events`), {
     method: "GET",
     headers: { Accept: "text/event-stream", ...authHeaders() },
     credentials: "include",

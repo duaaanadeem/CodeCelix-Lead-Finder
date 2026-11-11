@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { FeedbackType } from "@/types/lead";
+import { api } from "@/lib/api/client";
 
 interface Props {
   leadId: string;
@@ -25,13 +26,7 @@ export default function FeedbackButtons({ leadId, initialFeedback, onSubmit }: P
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch(`/api/v1/leads/${leadId}/feedback`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({ type }),
-      });
-      if (!res.ok) throw new Error(`Feedback failed (${res.status})`);
+      await api.post(`/leads/${leadId}/feedback`, { type });
       setSubmitted(type);
       onSubmit?.(type);
     } catch (e: unknown) {
