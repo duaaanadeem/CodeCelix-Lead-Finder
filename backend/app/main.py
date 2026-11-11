@@ -67,33 +67,25 @@ def create_app() -> FastAPI:
             "environment": settings.ENVIRONMENT,
         }
 
-    # Mount Identity & Auth routers
+    # Mount domain routers
     app.include_router(auth_router)
     app.include_router(admin_router)
     app.include_router(market_router)
     app.include_router(market_admin_router)
 
-    # Mount Market router (Omaima)
-    try:
-        from app.modules.market.router import router as market_router
-        if market_router is not None:
-            app.include_router(market_router, prefix="/api/v1/market", tags=["Market"])
-    except (ImportError, AttributeError):
-        pass
-
     # Mount Search Job router (Mervat)
     try:
         from app.modules.search.router import router as search_router
         if search_router is not None:
-            app.include_router(search_router, prefix="/api/v1/jobs", tags=["Jobs"])
+            app.include_router(search_router)
     except (ImportError, AttributeError):
         pass
 
-    # Mount Results router (Mervat / Fatima)
+    # Mount Results router (Mervat)
     try:
         from app.modules.results.router import router as results_router
         if results_router is not None:
-            app.include_router(results_router, prefix="/api/v1/results", tags=["Results"])
+            app.include_router(results_router)
     except (ImportError, AttributeError):
         pass
 
