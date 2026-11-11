@@ -6,6 +6,7 @@ import LeadTable from "@/components/LeadTable";
 import EvidenceDrawer from "@/components/EvidenceDrawer";
 import ExportButtons from "@/components/ExportButtons";
 import { Lead, SearchJob } from "@/types/lead";
+import { api } from "@/lib/api/client";
 import { Search, Filter, Users, Eye, CheckCircle } from "lucide-react";
 
 function ResultsDashboard() {
@@ -31,15 +32,13 @@ function ResultsDashboard() {
     async function load() {
       try {
         const [leadsRes, jobRes] = await Promise.all([
-          fetch(`/api/v1/search-jobs/${jobId}/leads`, { credentials: "include" }),
-          fetch(`/api/v1/search-jobs/${jobId}`, { credentials: "include" }),
+          api.get(`/search-jobs/${jobId}/leads`),
+          api.get(`/search-jobs/${jobId}`),
         ]);
 
-        if (!leadsRes.ok || !jobRes.ok) throw new Error("API not ready");
-
-        const data = await leadsRes.json();
+        const data = leadsRes.data;
         setLeads(Array.isArray(data) ? data : data.leads || []);
-        setJob(await jobRes.json());
+        setJob(jobRes.data);
       } catch {
         // MOCK DATA
         const mockLeads: Lead[] = [
