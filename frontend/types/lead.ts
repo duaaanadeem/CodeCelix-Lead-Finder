@@ -39,6 +39,7 @@ export interface SearchJob {
   lead_count: number;
   accepted_count: number;
   candidates_seen?: number;
+  inspected?: number; // <-- Added this line to fix the error
   shortfall?: Record<string, number> | null;
   shortfall_message?: string | null;
   error_message?: string | null;

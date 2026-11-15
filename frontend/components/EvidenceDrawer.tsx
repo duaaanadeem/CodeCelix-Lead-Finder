@@ -51,7 +51,13 @@ export default function EvidenceDrawer({ lead, onClose }: Props) {
                Website Screenshot
             </h4>
             <div className="border rounded-lg overflow-hidden bg-gray-100 relative group cursor-pointer">
-              <img src="https://images.unsplash.com/photo-1560518883-ce09059eeffa?ixlib=rb-4.0.3&auto=format&fit=crop&w=800&q=80" alt="Screenshot" className="w-full h-40 object-cover opacity-90 group-hover:opacity-100 transition-opacity" />
+              {lead.evidence_url ? (
+                <img src={lead.evidence_url} alt="Screenshot" className="w-full h-40 object-cover opacity-90 group-hover:opacity-100 transition-opacity" />
+              ) : (
+                <div className="w-full h-40 flex items-center justify-center text-gray-400 text-sm">
+                  No screenshot available
+                </div>
+              )}
               <div className="absolute inset-0 bg-black/20 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
                 <span className="bg-white text-gray-800 px-3 py-1 rounded text-sm font-medium shadow-sm">Click to expand</span>
               </div>
@@ -62,7 +68,7 @@ export default function EvidenceDrawer({ lead, onClose }: Props) {
             <h4 className="text-sm font-semibold text-blue-900 mb-2">Evidence</h4>
             <p className="text-sm text-gray-700 mb-2">WhatsApp number found in:</p>
             <a href={lead.whatsapp.source_url} target="_blank" className="inline-flex items-center gap-1 text-xs bg-blue-100 text-blue-700 px-2 py-1 rounded hover:bg-blue-200 transition-colors">
-              Footer Section <ExternalLink size={12} />
+              Source URL <ExternalLink size={12} />
             </a>
             <p className="text-xs text-gray-500 mt-3 truncate">Source URL: {lead.whatsapp.source_url}</p>
           </div>
