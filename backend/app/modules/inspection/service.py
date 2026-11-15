@@ -1,6 +1,7 @@
 """Coordinator for website inspection, persistence, and event publication."""
 
 from time import monotonic
+import re
 
 import httpx
 
@@ -10,11 +11,12 @@ from .detectors.chatbot import detect_chatbot
 from .detectors.website import inspect_website
 from .detectors.whatsapp_extract import extract_whatsapp
 from .detectors.whatsapp_type import classify_whatsapp_type
-from .evidence import save_html_snapshot
+from .evidence import save_html_snapshot, save_screenshot
 from .repository import get_fresh_inspection, insert_inspection
 from .signatures import get_chatbot_signatures
 from .schemas import DetectedSignals, InspectionRequest, InspectionResult
 from .tier1_http import fetch_page
+from .tier2_browser import render_page
 
 
 INSPECTOR_VERSION = "1.0"
@@ -46,12 +48,32 @@ async def inspect_business(request: InspectionRequest) -> tuple[InspectionResult
     else:
         try:
             page = await fetch_page(str(request.website_url))
-            website = inspect_website(page.url, page.html)
-            whatsapp = extract_whatsapp(page.html, page.url)
-            wa_type = classify_whatsapp_type(page.html, page.script_sources)
+            inspected_url = page.url
+            inspected_html = page.html
+            screenshot_uri = None
+            tier = 1
+            try:
+                browser_page = await render_page(page.url)
+                inspected_url = browser_page.url
+                inspected_html = (
+                    f"{browser_page.html}\n{browser_page.mobile_html}"
+                )
+                screenshot_uri = await save_screenshot(browser_page.screenshot)
+                tier = 2
+            except RuntimeError:
+                pass
+
+            script_sources = re.findall(
+                r'<script[^>]+src=["\']([^"\']+)',
+                inspected_html,
+                re.IGNORECASE,
+            )
+            website = inspect_website(inspected_url, inspected_html)
+            whatsapp = extract_whatsapp(inspected_html, inspected_url)
+            wa_type = classify_whatsapp_type(inspected_html, script_sources)
             chatbot = (
                 detect_chatbot(
-                    page.html, page.script_sources, await get_chatbot_signatures()
+                    inspected_html, script_sources, await get_chatbot_signatures()
                 )
                 if website["has_website"]
                 else {"chatbot_value": "UNKNOWN", "matched_signatures": []}
@@ -59,11 +81,11 @@ async def inspect_business(request: InspectionRequest) -> tuple[InspectionResult
             result = InspectionResult(
                 business_id=request.business_id,
                 inspector_version=INSPECTOR_VERSION,
-                tier=1,
+                tier=tier,
                 status="OK" if website["has_website"] else "NO_WEBSITE",
                 status_detail=str(website["reason"]),
                 has_website=bool(website["has_website"]),
-                final_url=page.url,
+                final_url=inspected_url,
                 http_status=page.status_code,
                 pages_checked=1,
                 wa_number_e164=whatsapp.get("wa_number_e164"),
@@ -79,7 +101,8 @@ async def inspect_business(request: InspectionRequest) -> tuple[InspectionResult
                 signals=DetectedSignals(
                     website=website, whatsapp=whatsapp, chatbot=chatbot
                 ),
-                html_snapshot_uri=await save_html_snapshot(page.html),
+                evidence_uri=screenshot_uri,
+                html_snapshot_uri=await save_html_snapshot(inspected_html),
             )
         except httpx.TimeoutException:
             raise
