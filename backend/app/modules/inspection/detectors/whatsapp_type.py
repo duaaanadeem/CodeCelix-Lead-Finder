@@ -6,6 +6,7 @@ from collections.abc import Iterable
 AUTOMATION_MARKERS = (
     "whatsapp chatbot",
     "whatsapp bot",
+    "wati",
     "wati.io",
     "respond.io",
     "interakt",
