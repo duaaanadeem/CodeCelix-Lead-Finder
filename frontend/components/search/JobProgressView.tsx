@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -19,7 +19,6 @@ import {
   getSearchJob,
   streamSearchJobEvents,
 } from "@/lib/api/search";
-import { LEAD_COUNT_DEFAULT } from "@/lib/search-data";
 import { readLastSearch, saveLastSearch } from "@/lib/use-last-search";
 
 const TERMINAL_STATUSES = new Set<JobStatus>(["COMPLETED", "PARTIAL", "FAILED", "CANCELLED"]);
@@ -50,97 +49,26 @@ export default function JobProgressView({ jobId }: Props) {
   const [job, setJob] = useState<SearchJob | null>(null);
   const [loading, setLoading] = useState(true);
   const [live, setLive] = useState(false);
-  const [demo, setDemo] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [cancelBusy, setCancelBusy] = useState(false);
 
-  const demoTimer = useRef<ReturnType<typeof setInterval> | null>(null);
-  const demoStarted = useRef(false);
   const persistedStatus = useRef<JobStatus | null>(null);
-
-  const startDemo = useCallback(
-    (seedLeadCount?: number) => {
-      if (demoStarted.current) return;
-      demoStarted.current = true;
-
-      setDemo(true);
-
-      const record = readLastSearch();
-      const stored = record?.id === jobId ? record : null;
-      const total = Math.max(1, seedLeadCount ?? stored?.lead_count ?? LEAD_COUNT_DEFAULT);
-
-      if (stored && TERMINAL_STATUSES.has(stored.status)) {
-        const terminalAccepted =
-          stored.status === "COMPLETED"
-            ? total
-            : stored.status === "PARTIAL"
-              ? Math.max(1, Math.floor(total / 2))
-              : 0;
-
-        setJob({
-          id: jobId,
-          status: stored.status,
-          lead_count: total,
-          accepted_count: terminalAccepted,
-          candidates_seen: total,
-          inspected_count: total,
-        });
-        return;
-      }
-
-      setLive(true);
-
-      let accepted = 0;
-      let candidates = 0;
-      let inspected = 0;
-
-      setJob({
-        id: jobId,
-        status: "QUEUED",
-        lead_count: total,
-        accepted_count: 0,
-        candidates_seen: 0,
-        inspected_count: 0,
-      });
-
-      const timer = setInterval(() => {
-        candidates += 8 + Math.round(Math.random() * 30);
-        inspected = Math.min(candidates, inspected + 5 + Math.round(Math.random() * 18));
-
-        if (accepted < total && Math.random() > 0.12) {
-          accepted = Math.min(total, accepted + 1 + Math.floor(Math.random() * 3));
-        }
-
-        const status: JobStatus = accepted >= total ? "COMPLETED" : "RUNNING";
-        setJob({
-          id: jobId,
-          status,
-          lead_count: total,
-          accepted_count: accepted,
-          candidates_seen: candidates,
-          inspected_count: inspected,
-        });
-
-        if (accepted >= total) {
-          clearInterval(timer);
-          if (demoTimer.current === timer) demoTimer.current = null;
-        }
-      }, 1200);
-
-      demoTimer.current = timer;
-    },
-    [jobId],
-  );
 
   useEffect(() => {
     let active = true;
 
     getSearchJob(jobId)
       .then((loaded) => {
-        if (active) setJob(loaded);
+        if (!active) return;
+        setJob(loaded);
+        setLoadError(null);
       })
       .catch((error) => {
-        console.warn("Search job API unavailable, starting a preview job:", error);
-        if (active) startDemo();
+        if (!active) return;
+        console.warn("Failed to load search job:", error);
+        setLoadError(
+          "Could not load this search job. It may not exist, or you may need to sign in.",
+        );
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -149,13 +77,13 @@ export default function JobProgressView({ jobId }: Props) {
     return () => {
       active = false;
     };
-  }, [jobId, startDemo]);
+  }, [jobId]);
 
   const jobStatus = job?.status;
   const jobIsTerminal = jobStatus ? TERMINAL_STATUSES.has(jobStatus) : false;
 
   useEffect(() => {
-    if (loading || demo || jobIsTerminal) return;
+    if (loading || jobIsTerminal) return;
 
     const controller = new AbortController();
     let active = true;
@@ -181,10 +109,10 @@ export default function JobProgressView({ jobId }: Props) {
       active = false;
       controller.abort();
     };
-  }, [jobId, demo, loading, jobIsTerminal]);
+  }, [jobId, loading, jobIsTerminal]);
 
   useEffect(() => {
-    if (demo || !jobStatus || TERMINAL_STATUSES.has(jobStatus)) return;
+    if (!jobStatus || TERMINAL_STATUSES.has(jobStatus)) return;
 
     const timer = setInterval(async () => {
       try {
@@ -200,7 +128,7 @@ export default function JobProgressView({ jobId }: Props) {
     }, 5000);
 
     return () => clearInterval(timer);
-  }, [jobId, demo, jobStatus]);
+  }, [jobId, jobStatus]);
 
   useEffect(() => {
     if (!job) return;
@@ -218,12 +146,6 @@ export default function JobProgressView({ jobId }: Props) {
     saveLastSearch(nextRecord);
   }, [job, jobId]);
 
-  useEffect(() => {
-    return () => {
-      if (demoTimer.current) clearInterval(demoTimer.current);
-    };
-  }, []);
-
   const handleCancel = async () => {
     setCancelBusy(true);
     let nextStatus: JobStatus = "CANCELLED";
@@ -233,10 +155,6 @@ export default function JobProgressView({ jobId }: Props) {
     } catch (error) {
       console.warn("Cancel request failed:", error);
     } finally {
-      if (demoTimer.current) {
-        clearInterval(demoTimer.current);
-        demoTimer.current = null;
-      }
       setJob((previous) =>
         previous
           ? { ...previous, status: nextStatus }
@@ -251,6 +169,26 @@ export default function JobProgressView({ jobId }: Props) {
       <div className="flex min-h-screen items-center justify-center bg-gray-50">
         <div className="flex items-center gap-2 text-sm text-gray-500">
           <Loader2 size={18} className="animate-spin" /> Loading search job...
+        </div>
+      </div>
+    );
+  }
+
+  if (loadError && !job) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-gray-50 px-4">
+        <div className="w-full max-w-md rounded-xl border border-red-200 bg-white p-6 text-center shadow-sm">
+          <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-full bg-red-50 text-red-600">
+            <XCircle size={22} />
+          </div>
+          <h1 className="mt-4 text-lg font-semibold text-gray-900">Search job unavailable</h1>
+          <p className="mt-1 text-sm text-gray-500">{loadError}</p>
+          <Link
+            href="/"
+            className="mt-5 inline-flex items-center gap-1 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700"
+          >
+            Start a new search <ArrowRight size={14} />
+          </Link>
         </div>
       </div>
     );
@@ -289,10 +227,10 @@ export default function JobProgressView({ jobId }: Props) {
               <span className="inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1 text-xs font-medium text-gray-600 ring-1 ring-gray-200">
                 <span
                   className={`h-2 w-2 rounded-full ${
-                    demo ? "bg-amber-500" : live ? "animate-pulse bg-green-500" : "bg-gray-400"
+                    live ? "animate-pulse bg-green-500" : "bg-gray-400"
                   }`}
                 />
-                {demo ? "Preview mode" : live ? "Live" : "Reconnecting"}
+                {live ? "Live" : "Reconnecting"}
               </span>
             )}
           </div>
@@ -351,16 +289,6 @@ export default function JobProgressView({ jobId }: Props) {
               </p>
             </div>
           </div>
-
-          {demo && (
-            <div className="mt-5 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
-              <AlertTriangle size={15} className="mt-0.5 shrink-0" />
-              <span>
-                Preview mode: the backend progress API is not reachable, so this job is simulated
-                locally. Once the API is connected, the same screen streams real progress.
-              </span>
-            </div>
-          )}
 
           {status === "COMPLETED" && (
             <div className="mt-5 rounded-lg border border-green-200 bg-green-50 p-4">

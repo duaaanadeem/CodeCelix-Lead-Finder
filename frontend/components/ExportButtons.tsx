@@ -3,6 +3,7 @@
 import { useState } from "react";
 import * as XLSX from "xlsx";
 import { Lead } from "@/types/lead";
+import { api } from "@/lib/api/client";
 
 interface Props {
   jobId: string;
@@ -13,15 +14,16 @@ interface Props {
 export default function ExportButtons({ jobId, leads, filters = {} }: Props) {
   const [busy, setBusy] = useState<"csv" | "xlsx" | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const query = new URLSearchParams(filters).toString();
 
   const handleExport = async (format: "csv" | "xlsx") => {
     setBusy(format);
     setError(null);
     try {
-      const res = await fetch(`/api/v1/search-jobs/${jobId}/export?format=${format}${query ? `&${query}` : ""}`, { method: "GET", credentials: "include" });
-      if (!res.ok) throw new Error(`Export failed (${res.status})`);
-      const blob = await res.blob();
+      const res = await api.get(`/search-jobs/${jobId}/export`, {
+        params: { format, ...filters },
+        responseType: "blob",
+      });
+      const blob = res.data as Blob;
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
