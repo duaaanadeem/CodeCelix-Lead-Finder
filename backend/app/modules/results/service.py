@@ -4,7 +4,10 @@ from uuid import UUID
 import asyncpg
 
 from app.modules.results import repository
-from app.modules.results.schemas import LeadFeedbackRequest
+from app.modules.results.schemas import (
+    LeadFeedbackRequest,
+    LeadResponse,
+)
 
 
 async def list_leads(
@@ -37,8 +40,49 @@ async def list_leads(
         sort=sort,
     )
 
+    items = []
+
+    for row in rows:
+        items.append(
+            LeadResponse(
+                id=row["id"],
+                business_name=row["business_name"],
+                niche=row["niche"],
+                country=row["country"],
+                city=row["city"],
+
+                website={
+                    "url": row["website_url"],
+                    "has_website": row["has_website"],
+                },
+
+                whatsapp={
+                    "number": row["wa_number_e164"],
+                    "status": row["wa_status"],
+                    "type": row["wa_type"],
+                    "type_confidence": row["wa_type_confidence"],
+                    "source_url": row["wa_source_url"],
+                },
+
+                chatbot={
+                    "value": row["chatbot_value"],
+                    "vendor": row["chatbot_vendor"],
+                    "kind": row["chatbot_kind"],
+                },
+
+                hot_lead=row["hot_lead"],
+                phone=row["phone"],
+                email=row["email"],
+                address=row["address"],
+                confidence=row["confidence"],
+                evidence_url=row["evidence_url"],
+                checked_at=row["checked_at"],
+                exported_at=row["exported_at"],
+            )
+        )
+
     return {
-        "items": [dict(row) for row in rows],
+        "items": items,
         "total": total,
         "limit": limit,
         "offset": offset,

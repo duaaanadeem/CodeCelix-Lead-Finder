@@ -135,6 +135,7 @@ async def finalize_search_job_if_ready(
             )
 
 
+
 async def process_inspection_result(
     ctx: dict,
     job_id: UUID,
@@ -175,7 +176,9 @@ async def process_inspection_result(
             if candidate is None:
                 return
 
-            if candidate["status"] == "INSPECTED":
+            # The inspector persisted a result and published an event.
+            # Move the candidate forward before evaluating acceptance.
+            if candidate["status"] in ("QUEUED", "INSPECTING"):
                 resolved_inspection_id = (
                     inspection_id or candidate["inspection_id"]
                 )
@@ -188,22 +191,45 @@ async def process_inspection_result(
                     )
                     return
 
-                await evaluate_inspection(
-                    conn,
-                    job_id=job_id,
-                    business_id=business_id,
-                    inspection_id=resolved_inspection_id,
+                await conn.execute(
+                    """
+                    UPDATE job_candidates
+                    SET status = 'INSPECTED',
+                        inspection_id = $3,
+                        updated_at = NOW()
+                    WHERE job_id = $1
+                      AND business_id = $2
+                    """,
+                    job_id,
+                    business_id,
+                    resolved_inspection_id,
                 )
 
-            elif candidate["status"] not in (
-                "FAILED",
-                "ACCEPTED",
-                "REJECTED",
-            ):
+            elif candidate["status"] == "INSPECTED":
+                resolved_inspection_id = (
+                    inspection_id or candidate["inspection_id"]
+                )
+
+                if resolved_inspection_id is None:
+                    logger.warning(
+                        "Missing inspection_id: job=%s business=%s",
+                        job_id,
+                        business_id,
+                    )
+                    return
+
+            else:
+                # Already failed, accepted, rejected, or otherwise processed.
                 return
 
-    await finalize_search_job_if_ready(ctx, job_id)
+            await evaluate_inspection(
+                conn,
+                job_id=job_id,
+                business_id=business_id,
+                inspection_id=resolved_inspection_id,
+            )
 
+    await finalize_search_job_if_ready(ctx, job_id)
 
 async def consume_inspection_events(ctx: dict):
     """Consume inspection result notifications from Redis Pub/Sub."""
