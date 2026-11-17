@@ -40,7 +40,8 @@ async def _reject_candidate(
             reject_reason = $4,
             inspection_id = $5,
             updated_at = NOW()
-        WHERE job_id = $1 AND business_id = $2
+        WHERE job_id = $1
+          AND business_id = $2
         """,
         job_id,
         business_id,
@@ -70,6 +71,7 @@ async def evaluate_inspection(
     """
 
     async with conn.transaction():
+        # Lock the job first to serialize acceptance decisions.
         job = await conn.fetchrow(
             """
             SELECT lead_count, accepted_count, filters, status
@@ -88,6 +90,34 @@ async def evaluate_inspection(
                 "accepted": False,
                 "status": job["status"],
                 "reason": "JOB_NOT_ACTIVE",
+            }
+
+        # Lock the candidate to prevent concurrent evaluation.
+        candidate = await conn.fetchrow(
+            """
+            SELECT status
+            FROM job_candidates
+            WHERE job_id = $1
+              AND business_id = $2
+            FOR UPDATE
+            """,
+            job_id,
+            business_id,
+        )
+
+        if candidate is None:
+            return {
+                "accepted": False,
+                "status": "NOT_FOUND",
+                "reason": "CANDIDATE_NOT_FOUND",
+            }
+
+        # A candidate can be evaluated after inspection is persisted.
+        if candidate["status"] not in ("QUEUED", "INSPECTED"):
+            return {
+                "accepted": False,
+                "status": candidate["status"],
+                "reason": "ALREADY_PROCESSED",
             }
 
         if job["accepted_count"] >= job["lead_count"]:
@@ -110,23 +140,14 @@ async def evaluate_inspection(
                 wa_type,
                 chatbot_value
             FROM inspections
-            WHERE id = $1 AND business_id = $2
+            WHERE id = $1
+              AND business_id = $2
             """,
             inspection_id,
             business_id,
         )
 
-        if inspection is None:
-            return await _reject_candidate(
-                conn,
-                job_id,
-                business_id,
-                inspection_id,
-                "INSPECTION_FAILED",
-                failed=True,
-            )
-
-        if inspection["status"] != "OK":
+        if inspection is None or inspection["status"] != "OK":
             return await _reject_candidate(
                 conn,
                 job_id,
@@ -142,14 +163,20 @@ async def evaluate_inspection(
         if filters.get("website_required", False):
             if not inspection["has_website"]:
                 return await _reject_candidate(
-                    conn, job_id, business_id, inspection_id,
+                    conn,
+                    job_id,
+                    business_id,
+                    inspection_id,
                     "FILTER_WEBSITE_REQUIRED",
                 )
 
         # WhatsApp availability
         if not inspection["wa_number_e164"]:
             return await _reject_candidate(
-                conn, job_id, business_id, inspection_id,
+                conn,
+                job_id,
+                business_id,
+                inspection_id,
                 "NO_WHATSAPP",
             )
 
@@ -157,7 +184,10 @@ async def evaluate_inspection(
         if filters.get("whatsapp_confirmed_only", True):
             if inspection["wa_status"] != "CONFIRMED":
                 return await _reject_candidate(
-                    conn, job_id, business_id, inspection_id,
+                    conn,
+                    job_id,
+                    business_id,
+                    inspection_id,
                     "WHATSAPP_PROBABLE_ONLY",
                 )
 
@@ -165,7 +195,10 @@ async def evaluate_inspection(
         if filters.get("manual_whatsapp_only", False):
             if inspection["wa_type"] != "MANUAL":
                 return await _reject_candidate(
-                    conn, job_id, business_id, inspection_id,
+                    conn,
+                    job_id,
+                    business_id,
+                    inspection_id,
                     "FILTER_NOT_MANUAL",
                 )
 
@@ -173,7 +206,10 @@ async def evaluate_inspection(
         if filters.get("no_chatbot_only", False):
             if inspection["chatbot_value"] != "NO":
                 return await _reject_candidate(
-                    conn, job_id, business_id, inspection_id,
+                    conn,
+                    job_id,
+                    business_id,
+                    inspection_id,
                     "FILTER_HAS_CHATBOT",
                 )
 
@@ -193,11 +229,14 @@ async def evaluate_inspection(
 
         if duplicate:
             return await _reject_candidate(
-                conn, job_id, business_id, inspection_id,
+                conn,
+                job_id,
+                business_id,
+                inspection_id,
                 "DUPLICATE_WHATSAPP",
             )
 
-        # Use a nested transaction (savepoint) to handle unique conflicts safely.
+        # Use a savepoint to handle unique conflicts safely.
         try:
             async with conn.transaction():
                 await conn.execute(
@@ -209,9 +248,13 @@ async def evaluate_inspection(
                     business_id,
                     inspection_id,
                 )
+
         except asyncpg.UniqueViolationError:
             return await _reject_candidate(
-                conn, job_id, business_id, inspection_id,
+                conn,
+                job_id,
+                business_id,
+                inspection_id,
                 "DUPLICATE_WHATSAPP",
             )
 
@@ -220,8 +263,10 @@ async def evaluate_inspection(
             UPDATE job_candidates
             SET status = 'ACCEPTED',
                 inspection_id = $3,
-                reject_reason = NULL
-            WHERE job_id = $1 AND business_id = $2
+                reject_reason = NULL,
+                updated_at = NOW()
+            WHERE job_id = $1
+              AND business_id = $2
             """,
             job_id,
             business_id,
