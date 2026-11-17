@@ -2,13 +2,18 @@
 
 import { Suspense } from "react";
 import { useParams } from "next/navigation";
+import AuthGuard from "@/components/auth/AuthGuard";
 import JobProgressView from "@/components/search/JobProgressView";
 
 function SearchJobContent() {
   const params = useParams();
   const jobId = params.jobId as string;
 
-  return <JobProgressView jobId={jobId} />;
+  return (
+    <AuthGuard>
+      <JobProgressView jobId={jobId} />
+    </AuthGuard>
+  );
 }
 
 export default function SearchJobPage() {
