@@ -1,7 +1,7 @@
 
 """Search job execution handlers.
 
-OWNER: Mervat Gomaa.
+OWNER: Mervat
 """
 
 import asyncio
@@ -9,96 +9,179 @@ import json
 import logging
 from uuid import UUID
 
-from app.modules.discovery.service import (
-    run_discovery_for_job,
-    build_default_registry,
-)
-from app.modules.search.orchestrator import decide_next_step
-from app.modules.search.progress import save_job_event
-from app.modules.search.repository import save_discovery_candidates
-from app.modules.search.shortfall import calculate_shortfall
+from arq.connections import RedisSettings, create_pool
 
+from app.core.config import settings
+from app.core.db import get_db_pool
+from app.modules.discovery.service import (
+    build_default_registry,
+    run_discovery_for_job,
+)
+
+from app.modules.search.progress import save_job_event
+from app.modules.search.orchestrator import decide_next_step
+from app.modules.search.repository import save_discovery_candidates
 
 logger = logging.getLogger(__name__)
 
 
 async def _heartbeat_loop(pool, job_id: UUID):
-    """Keep worker heartbeat updated while discovery is running."""
-
+    """Keep the search job heartbeat updated while discovery is running."""
     while True:
         await asyncio.sleep(10)
 
-        try:
-            async with pool.acquire() as conn:
-                await conn.execute(
-                    """
-                    UPDATE search_jobs
-                    SET worker_heartbeat_at = NOW(),
-                        updated_at = NOW()
-                    WHERE id = $1 AND status = 'RUNNING'
-                    """,
+        async with pool.acquire() as conn:
+            await conn.execute(
+                """
+                UPDATE search_jobs
+                SET worker_heartbeat_at = NOW(),
+                    updated_at = NOW()
+                WHERE id = $1
+                  AND status = 'RUNNING'
+                """,
+                job_id,
+            )
+
+
+async def _is_job_cancelled(conn, job_id: UUID) -> bool:
+    """Return whether the job has been cancelled."""
+    status = await conn.fetchval(
+        """
+        SELECT status
+        FROM search_jobs
+        WHERE id = $1
+        """,
+        job_id,
+    )
+    return status == "CANCELLED"
+
+
+async def _mark_inspection_enqueue_failed(
+    conn,
+    job_id: UUID,
+    business_id: UUID,
+):
+    """Mark a candidate failed if it is still waiting for inspection."""
+    await conn.execute(
+        """
+        UPDATE job_candidates
+        SET status = 'FAILED',
+            reject_reason = 'INSPECTION_FAILED',
+            updated_at = NOW()
+        WHERE job_id = $1
+          AND business_id = $2
+          AND status IN ('DISCOVERED', 'QUEUED')
+        """,
+        job_id,
+        business_id,
+    )
+
+
+async def _enqueue_inspection_tasks(
+    pool,
+    job_id: UUID,
+    inspection_handoffs: list[dict],
+):
+    """Send inspection tasks to the dedicated ARQ queue."""
+    if not inspection_handoffs:
+        return
+
+    inspection_pool = None
+
+    try:
+        inspection_pool = await create_pool(
+            RedisSettings.from_dsn(settings.REDIS_URL),
+            default_queue_name="leadfinder:inspection",
+        )
+    except Exception:
+        logger.exception(
+            "Could not connect to inspection queue for job %s",
+            job_id,
+        )
+
+        async with pool.acquire() as conn:
+            for handoff in inspection_handoffs:
+                await _mark_inspection_enqueue_failed(
+                    conn,
                     job_id,
+                    UUID(str(handoff["business_id"])),
+                )
+        return
+
+    try:
+        for handoff in inspection_handoffs:
+            business_id = UUID(str(handoff["business_id"]))
+
+            try:
+                await inspection_pool.enqueue_job(
+                    "on_inspection_requested",
+                    handoff,
+                    _job_id=f"inspection:{job_id}:{business_id}",
+                )
+            except Exception:
+                logger.exception(
+                    "Failed to enqueue inspection: job=%s business=%s",
+                    job_id,
+                    business_id,
                 )
 
-        except Exception:
-            logger.exception(
-                "Heartbeat update failed for job %s",
-                job_id,
+                async with pool.acquire() as conn:
+                    await _mark_inspection_enqueue_failed(
+                        conn,
+                        job_id,
+                        business_id,
+                    )
+    finally:
+        if inspection_pool is not None:
+            await inspection_pool.aclose()
+
+
+async def run_search_job_handler(ctx: dict, job_id: str):
+    """Run discovery and enqueue inspection tasks for a search job."""
+    pool = get_db_pool()
+    job_uuid = UUID(str(job_id))
+    heartbeat_task = None
+
+    try:
+        async with pool.acquire() as conn:
+            job = await conn.fetchrow(
+                """
+                UPDATE search_jobs
+                SET status = 'RUNNING',
+                    started_at = COALESCE(started_at, NOW()),
+                    worker_heartbeat_at = NOW(),
+                    updated_at = NOW()
+                WHERE id = $1
+                  AND status = 'QUEUED'
+                RETURNING *
+                """,
+                job_uuid,
             )
 
+            if job is None:
+                logger.info(
+                    "Search job %s was not queued; skipping execution",
+                    job_uuid,
+                )
+                return
 
-async def run_search_job_handler(ctx, job_id: str):
-    """Run discovery for a queued search job and record its progress."""
-
-    pool = ctx["db_pool"]
-    job_uuid = UUID(job_id)
-
-    async with pool.acquire() as conn:
-        job = await conn.fetchrow(
-            """
-            UPDATE search_jobs
-            SET status = 'RUNNING',
-                started_at = COALESCE(started_at, NOW()),
-                worker_heartbeat_at = NOW(),
-                updated_at = NOW()
-            WHERE id = $1 AND status = 'QUEUED'
-            RETURNING *
-            """,
-            job_uuid,
-        )
-
-        if job is None:
-            logger.info(
-                "Search job %s is not queued; skipping.",
-                job_id,
+            await save_job_event(
+                conn,
+                job_uuid,
+                "job_started",
+                {"status": "RUNNING"},
             )
-            return
-
-        await save_job_event(
-            conn,
-            job_uuid,
-            "job_started",
-            {"job_id": job_id, "status": "RUNNING"},
-        )
 
         heartbeat_task = asyncio.create_task(
             _heartbeat_loop(pool, job_uuid)
         )
 
-        try:
-            cancel_requested = await conn.fetchval(
-                """
-                SELECT cancel_requested
-                FROM search_jobs
-                WHERE id = $1
-                """,
-                job_uuid,
-            )
-
-            if cancel_requested:
-                await _cancel_job(conn, job_uuid)
+        async with pool.acquire() as conn:
+            if await _is_job_cancelled(conn, job_uuid):
                 return
 
+            # This query assumes search_job_cities has city_id and sort_order.
+            # Verify these names against the migration before running.
             city_rows = await conn.fetch(
                 """
                 SELECT city_id
@@ -109,11 +192,9 @@ async def run_search_job_handler(ctx, job_id: str):
                 job_uuid,
             )
 
-            city_ids = [row["city_id"] for row in city_rows]
+        city_ids = [row["city_id"] for row in city_rows]
 
-            registry = build_default_registry()
-
-            # Discovery persists businesses and returns their real IDs.
+        async with pool.acquire() as conn:
             report = await run_discovery_for_job(
                 conn,
                 job_id=job_uuid,
@@ -121,96 +202,120 @@ async def run_search_job_handler(ctx, job_id: str):
                 niche=job["niche"],
                 city_ids=city_ids or None,
                 all_cities=job["all_cities"],
-                registry=registry,
+                registry=build_default_registry(),
             )
 
-            # Check cancellation again after discovery.
-            cancel_requested = await conn.fetchval(
+        async with pool.acquire() as conn:
+            if await _is_job_cancelled(conn, job_uuid):
+                return
+
+            save_result = await save_discovery_candidates(
+                conn,
+                job_uuid,
+                list(report.candidates),
+            )
+
+            inspection_handoffs = []
+
+            for candidate_result in report.candidates:
+                business_id_value = candidate_result.business_id
+
+                if business_id_value is None:
+                    continue
+
+                business_id = UUID(str(business_id_value))
+
+                if candidate_result.can_inspect:
+                    await conn.execute(
+                        """
+                        UPDATE job_candidates
+                        SET status = 'QUEUED',
+                            updated_at = NOW()
+                        WHERE job_id = $1
+                          AND business_id = $2
+                          AND status = 'DISCOVERED'
+                        """,
+                        job_uuid,
+                        business_id,
+                    )
+                    inspection_handoffs.append(
+                        candidate_result.inspection_handoff
+                    )
+                else:
+                    await _mark_inspection_enqueue_failed(
+                        conn,
+                        job_uuid,
+                        business_id,
+                    )
+
+        await _enqueue_inspection_tasks(
+            pool,
+            job_uuid,
+            inspection_handoffs,
+        )
+
+        discovery = report.discovery
+
+        discovery_summary = {
+            "cities": city_ids,
+            "candidates_found": len(report.candidates),
+            "saved_candidates": save_result.get("saved", 0),
+            "skipped_candidates": save_result.get("skipped", 0),
+            "inspection_handoffs": len(inspection_handoffs),
+            "inspectable_candidates": len(report.inspectable),
+            "blocked_candidates": sum(
+                1
+                for candidate in report.candidates
+                if not candidate.can_inspect
+            ),
+            "errors": [
+                str(error)
+                for error in discovery.errors
+            ],
+        }
+
+        async with pool.acquire() as conn:
+            current_job = await conn.fetchrow(
                 """
-                SELECT cancel_requested
+                SELECT lead_count, accepted_count, candidates_seen,
+                       max_candidates
                 FROM search_jobs
                 WHERE id = $1
                 """,
                 job_uuid,
             )
 
-            if cancel_requested:
-                await _cancel_job(conn, job_uuid)
-                return
-
-            # Search only links existing businesses to this job.
-            saved_counts = await save_discovery_candidates(
-                conn,
-                job_uuid,
-                list(report.candidates),
-            )
-
-            saved = saved_counts["saved"]
-            skipped = saved_counts["skipped"]
-
-            discovery = report.discovery
-
-            stats = (
-                discovery.stats.model_dump()
-                if hasattr(discovery.stats, "model_dump")
-                else discovery.stats
-            )
-
-            discovery_summary = {
-                "queries": discovery.queries,
-                "stats": stats,
-                "discovered_candidates": len(report.candidates),
-                "saved_candidates": saved,
-                "skipped_candidates": skipped,
-                "inspectable_candidates": len(report.inspectable),
-                "blocked_candidates": len(report.blocked),
-                "errors": discovery.errors,
-            }
-
             decision = decide_next_step(
-                lead_count=job["lead_count"],
-                accepted_count=job["accepted_count"],
-                candidates_seen=job["candidates_seen"] + saved,
-                max_candidates=job["max_candidates"],
+                lead_count=current_job["lead_count"],
+                accepted_count=current_job["accepted_count"],
+                candidates_seen=current_job["candidates_seen"],
+                max_candidates=current_job["max_candidates"],
                 discovery_exhausted=True,
             )
 
-            shortfall_result = await calculate_shortfall(
-                conn,
-                job_uuid,
-            )
-
-            discovery_summary["orchestration"] = {
+            decision_data = {
                 "should_continue": decision.should_continue,
                 "target_candidates": decision.target_candidates,
                 "remaining_candidates": decision.remaining_candidates,
                 "stop_reason": decision.stop_reason,
             }
 
-            # Inspection enqueueing is pending confirmation of the
-            # Inspection queue name and worker registration.
-            final_status = "PARTIAL"
-            stop_reason = decision.stop_reason or "CANDIDATES_EXHAUSTED"
+            discovery_state = {
+                "status": "COMPLETED",
+                "summary": discovery_summary,
+                "decision": decision_data,
+            }
 
             await conn.execute(
                 """
                 UPDATE search_jobs
-                SET status = $2,
-                    stop_reason = $3,
-                    discovery_state = $4::jsonb,
-                    shortfall = $5::jsonb,
-                    shortfall_message = $6,
-                    finished_at = NOW(),
-                    worker_heartbeat_at = NOW(),
+                SET discovery_state = $2::jsonb,
                     updated_at = NOW()
                 WHERE id = $1
+                  AND status = 'RUNNING'
                 """,
                 job_uuid,
-                final_status,
-                stop_reason,
-                json.dumps(discovery_summary, default=str),
-                json.dumps(shortfall_result, default=str),
-                shortfall_result["message"],
+                json.dumps(discovery_state, default=str),
             )
 
             await save_job_event(
@@ -220,71 +325,51 @@ async def run_search_job_handler(ctx, job_id: str):
                 discovery_summary,
             )
 
-            await save_job_event(
-                conn,
-                job_uuid,
-                "job_completed",
-                {
-                    "status": final_status,
-                    "stop_reason": stop_reason,
-                    "shortfall": shortfall_result,
-                },
-            )
+        logger.info(
+            "Discovery completed for job %s; queued %s inspections",
+            job_uuid,
+            len(inspection_handoffs),
+        )
 
-        except Exception as exc:
-            logger.exception(
-                "Search job %s failed",
-                job_id,
-            )
+        from app.workers.orchestrator_worker import (
+            finalize_search_job_if_ready,
+        )
 
-            await conn.execute(
+        await finalize_search_job_if_ready(ctx, job_uuid)
+
+    except Exception:
+        logger.exception("Search job %s failed", job_uuid)
+
+        async with pool.acquire() as conn:
+            failed_job = await conn.fetchrow(
                 """
                 UPDATE search_jobs
                 SET status = 'FAILED',
-                    stop_reason = 'ERROR',
-                    error_message = $2,
+                    stop_reason = 'WORKER_ERROR',
                     finished_at = NOW(),
                     updated_at = NOW()
                 WHERE id = $1
+                  AND status = 'RUNNING'
+                RETURNING id
                 """,
                 job_uuid,
-                str(exc)[:2000],
             )
 
-            await save_job_event(
-                conn,
-                job_uuid,
-                "job_failed",
-                {"error": str(exc)},
-            )
+            if failed_job:
+                await save_job_event(
+                    conn,
+                    job_uuid,
+                    "job_failed",
+                    {"reason": "WORKER_ERROR"},
+                )
 
-        finally:
+        raise
+
+    finally:
+        if heartbeat_task:
             heartbeat_task.cancel()
 
             try:
                 await heartbeat_task
             except asyncio.CancelledError:
                 pass
-
-
-async def _cancel_job(conn, job_id: UUID):
-    """Mark a running job as cancelled."""
-
-    await conn.execute(
-        """
-        UPDATE search_jobs
-        SET status = 'CANCELLED',
-            stop_reason = 'CANCELLED',
-            finished_at = NOW(),
-            updated_at = NOW()
-        WHERE id = $1
-        """,
-        job_id,
-    )
-
-    await save_job_event(
-        conn,
-        job_id,
-        "job_cancelled",
-        {"status": "CANCELLED"},
-    )
