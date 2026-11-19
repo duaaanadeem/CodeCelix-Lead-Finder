@@ -47,3 +47,27 @@ class UpdateUserCapRequest(BaseModel):
 
 class LimitUpdateRequest(BaseModel):
     limits: dict[str, str]
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: EmailStr
+
+
+class ForgotPasswordResponse(BaseModel):
+    message: str
+    reset_token: str | None = None
+
+
+class ResetPasswordRequest(BaseModel):
+    token: str = Field(min_length=16, max_length=256)
+    new_password: str = Field(min_length=8, max_length=128)
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=8, max_length=128)
+
+
+class StatusMessageResponse(BaseModel):
+    status: str = "ok"
+    message: str

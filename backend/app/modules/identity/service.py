@@ -4,7 +4,8 @@ Implements Argon2 verification, lockout, refresh token rotation, and reuse detec
 OWNER: Muhammad Ali (Database & Auth)
 """
 
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
+import secrets
 import asyncpg
 from app.core.config import settings
 from app.core.errors import (
@@ -28,6 +29,47 @@ from app.modules.identity import repository
 from app.modules.identity.schemas import TokenResponse, UserResponse
 
 
+def _to_user_response(user: asyncpg.Record) -> UserResponse:
+    return UserResponse(
+        id=user["id"],
+        email=user["email"],
+        full_name=user["full_name"],
+        role=user["role"],
+        is_active=user["is_active"],
+        daily_lead_cap=user["daily_lead_cap"],
+        created_at=user["created_at"],
+    )
+
+
+async def _issue_user_session(
+    conn: asyncpg.Connection,
+    user: asyncpg.Record,
+) -> tuple[TokenResponse, UserResponse]:
+    user_id = str(user["id"])
+    access_token, _ = create_access_token(
+        user_id=user_id,
+        email=user["email"],
+        role=user["role"],
+        token_version=user["token_version"],
+    )
+    raw_refresh, token_id, family_id, exp_at = create_refresh_token(user_id=user_id)
+    await repository.store_refresh_token(
+        conn,
+        token_id=token_id,
+        user_id=user_id,
+        family_id=family_id,
+        token_hash=hash_token(raw_refresh),
+        expires_at=exp_at,
+    )
+    tokens = TokenResponse(
+        access_token=access_token,
+        refresh_token=raw_refresh,
+        token_type="Bearer",
+        expires_in=settings.AUTH_TOKEN_LIFE,
+    )
+    return tokens, _to_user_response(user)
+
+
 async def register_user(
     conn: asyncpg.Connection,
     email: str,
@@ -41,15 +83,7 @@ async def register_user(
 
     hashed_pw = hash_password(password)
     user = await repository.create_user(conn, email, hashed_pw, full_name, role)
-    return UserResponse(
-        id=user["id"],
-        email=user["email"],
-        full_name=user["full_name"],
-        role=user["role"],
-        is_active=user["is_active"],
-        daily_lead_cap=user["daily_lead_cap"],
-        created_at=user["created_at"],
-    )
+    return _to_user_response(user)
 
 
 async def login_user(
@@ -82,43 +116,7 @@ async def login_user(
     # Success: reset failed logins
     await repository.reset_failed_logins(conn, str(user["id"]))
 
-    # Generate token pair
-    access_token, _ = create_access_token(
-        user_id=str(user["id"]),
-        email=user["email"],
-        role=user["role"],
-        token_version=user["token_version"],
-    )
-    raw_refresh, token_id, family_id, exp_at = create_refresh_token(user_id=str(user["id"]))
-    token_hash = hash_token(raw_refresh)
-
-    await repository.store_refresh_token(
-        conn,
-        token_id=token_id,
-        user_id=str(user["id"]),
-        family_id=family_id,
-        token_hash=token_hash,
-        expires_at=exp_at,
-    )
-
-    tokens = TokenResponse(
-        access_token=access_token,
-        refresh_token=raw_refresh,
-        token_type="Bearer",
-        expires_in=settings.AUTH_TOKEN_LIFE,
-    )
-
-    user_info = UserResponse(
-        id=user["id"],
-        email=user["email"],
-        full_name=user["full_name"],
-        role=user["role"],
-        is_active=user["is_active"],
-        daily_lead_cap=user["daily_lead_cap"],
-        created_at=user["created_at"],
-    )
-
-    return tokens, user_info
+    return await _issue_user_session(conn, user)
 
 
 async def refresh_session(
@@ -206,14 +204,91 @@ async def logout_session(conn: asyncpg.Connection, raw_refresh_token: str) -> No
         )
 
 
+PASSWORD_RESET_TTL_MINUTES = 30
+
+
 async def logout_all_sessions(conn: asyncpg.Connection, user_id: str) -> None:
     """Bump token_version and revoke all refresh tokens for this user."""
     await repository.bump_token_version(conn, user_id)
-    await conn.execute(
-        """
-        update refresh_tokens
-        set revoked_at = coalesce(revoked_at, now()), revoked_reason = 'LOGOUT_ALL'
-        where user_id = $1 and revoked_at is null
-        """,
-        user_id,
-    )
+    await repository.revoke_all_user_refresh_tokens(conn, user_id, reason="LOGOUT_ALL")
+
+
+async def request_password_reset(
+    conn: asyncpg.Connection,
+    email: str,
+) -> tuple[str, str | None]:
+    """Create a one-time PASSWORD_RESET token; return token only outside production."""
+    generic_message = "If an account with that email exists, password reset instructions have been generated."
+    user = await repository.get_user_by_email(conn, email)
+    if not user or not user["is_active"]:
+        return generic_message, None
+
+    raw_token = secrets.token_urlsafe(32)
+    token_hash = hash_token(raw_token)
+    expires_at = datetime.now(timezone.utc) + timedelta(minutes=PASSWORD_RESET_TTL_MINUTES)
+
+    async with conn.transaction():
+        await repository.invalidate_action_tokens(conn, str(user["id"]), "PASSWORD_RESET")
+        await repository.create_action_token(
+            conn,
+            user_id=str(user["id"]),
+            purpose="PASSWORD_RESET",
+            token_hash=token_hash,
+            expires_at=expires_at,
+        )
+
+    dev_token = raw_token if settings.ENVIRONMENT != "production" else None
+    return generic_message, dev_token
+
+
+async def reset_password_with_token(
+    conn: asyncpg.Connection,
+    raw_token: str,
+    new_password: str,
+) -> None:
+    """Verify PASSWORD_RESET token, update password, and revoke existing sessions."""
+    token_hash = hash_token(raw_token)
+    record = await repository.get_action_token_by_hash(conn, "PASSWORD_RESET", token_hash)
+    now = datetime.now(timezone.utc)
+
+    if not record or record["used_at"] is not None or record["expires_at"] <= now:
+        raise AppError("INVALID_RESET_TOKEN", "Reset link is invalid or has expired", 400)
+
+    user_id = str(record["user_id"])
+    user = await repository.get_user_by_id(conn, user_id)
+    if not user or not user["is_active"]:
+        raise AppError("ACCOUNT_INACTIVE", "Your account is disabled", 403)
+
+    new_hash = hash_password(new_password)
+
+    async with conn.transaction():
+        consumed = await repository.mark_action_token_used(conn, str(record["id"]))
+        if not consumed:
+            raise AppError("INVALID_RESET_TOKEN", "Reset link has already been used", 400)
+        await repository.update_user_password(conn, user_id, new_hash)
+        await repository.bump_token_version(conn, user_id)
+        await repository.revoke_all_user_refresh_tokens(conn, user_id, reason="PASSWORD_CHANGED")
+
+
+async def change_password(
+    conn: asyncpg.Connection,
+    user_id: str,
+    current_password: str,
+    new_password: str,
+) -> tuple[TokenResponse, UserResponse]:
+    """Verify current password, rotate password, revoke old tokens, and issue fresh session."""
+    user = await repository.get_user_by_id(conn, user_id)
+    if not user or not user["password_hash"] or not verify_password(current_password, user["password_hash"]):
+        raise InvalidCredentialsError("Current password is incorrect")
+
+    if not user["is_active"]:
+        raise AppError("ACCOUNT_INACTIVE", "Your account is disabled", 403)
+
+    new_hash = hash_password(new_password)
+    async with conn.transaction():
+        await repository.update_user_password(conn, user_id, new_hash)
+        await repository.bump_token_version(conn, user_id)
+        await repository.revoke_all_user_refresh_tokens(conn, user_id, reason="PASSWORD_CHANGED")
+
+    updated_user = await repository.get_user_by_id(conn, user_id)
+    return await _issue_user_session(conn, updated_user)
