@@ -3,6 +3,7 @@
 OWNER: Muhammad Ali (Database & Auth)
 """
 
+import json
 import time
 from typing import Any
 import asyncpg
@@ -11,6 +12,16 @@ from app.core.db import get_db_pool
 _cache: dict[str, str] = {}
 _last_fetch: float = 0
 CACHE_TTL_SECONDS = 300  # 5 minutes
+
+
+def _normalize_limit_value(raw: Any) -> str:
+    if isinstance(raw, str):
+        try:
+            decoded = json.loads(raw)
+            return str(decoded)
+        except (ValueError, TypeError):
+            return raw
+    return str(raw)
 
 
 async def get_app_limits(conn: asyncpg.Connection | None = None) -> dict[str, str]:
@@ -28,7 +39,7 @@ async def get_app_limits(conn: asyncpg.Connection | None = None) -> dict[str, st
         async with pool.acquire() as c:
             rows = await c.fetch(query)
 
-    _cache = {r["key"]: r["value"] for r in rows}
+    _cache = {r["key"]: _normalize_limit_value(r["value"]) for r in rows}
     _last_fetch = now
     return _cache
 
@@ -39,6 +50,8 @@ async def get_limit(key: str, default: Any = None, conn: asyncpg.Connection | No
     val = limits.get(key)
     if val is None:
         return default
+    if isinstance(val, bool):
+        return val
     try:
         if val.isdigit():
             return int(val)

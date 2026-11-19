@@ -235,3 +235,124 @@ async def test_password_reset_and_change_flow():
         async with get_db_pool().acquire() as conn:
             await conn.execute("delete from users where email = $1", email)
         await close_db_pool()
+
+
+@pytest.mark.asyncio
+async def test_quota_audit_usage_storage_and_admin_mounts():
+    import uuid
+    from pathlib import Path
+    from app.core.audit import write_audit
+    from app.core.db import get_db_pool
+    from app.core.errors import QuotaExceededError
+    from app.core.limits import invalidate_limits_cache
+    from app.core.storage import get_local_evidence_path, upload_evidence
+    from app.core.usage import record_usage
+    from app.modules.identity.quota import check_user_quota
+
+    openapi_paths = set(app.openapi()["paths"].keys())
+    assert "/v1/admin/costs" in openapi_paths
+    assert "/v1/admin/chatbot-signatures" in openapi_paths
+    assert "/v1/evidence/{file_name}" in openapi_paths
+
+    email = f"quota-{uuid.uuid4().hex[:8]}@codecelix.com"
+    created_file: Path | None = None
+    user_id: str | None = None
+
+    await init_db_pool()
+    try:
+        async with get_db_pool().acquire() as conn:
+            row = await conn.fetchrow(
+                """
+                insert into users (email, password_hash, full_name, role, daily_lead_cap)
+                values ($1, $2, 'Quota Admin', 'admin', 30)
+                returning id::text
+                """,
+                email,
+                hash_password("QuotaPass123!"),
+            )
+            user_id = row["id"]
+
+            # 1. Quota check works against v_user_daily_usage without active jobs
+            assert await check_user_quota(conn, user_id, 20) == 30
+
+            # Insert an active QUEUED job consuming 20 of 30 leads today
+            await conn.execute(
+                """
+                insert into search_jobs (user_id, country, niche, lead_count, status)
+                values ($1, 'AE', 'REAL_ESTATE', 20, 'QUEUED')
+                """,
+                user_id,
+            )
+            assert await check_user_quota(conn, user_id, 10) == 10
+            with pytest.raises(QuotaExceededError):
+                await check_user_quota(conn, user_id, 11)
+
+            # 2. write_audit & record_usage write cleanly to audit_log & provider_usage
+            await write_audit(
+                conn,
+                actor_user_id=user_id,
+                action="TEST_ACTION",
+                entity_type="users",
+                entity_id=user_id,
+                metadata={"source": "pytest"},
+            )
+            await record_usage(
+                conn,
+                job_id=None,
+                provider="google_places",
+                operation="text_search",
+                units=1,
+                cost_usd=0.032,
+                metadata={"ignored": True},
+            )
+            audit_count = await conn.fetchval(
+                "select count(*) from audit_log where actor_user_id = $1 and action = 'TEST_ACTION'",
+                user_id,
+            )
+            assert audit_count == 1
+            usage_id = await conn.fetchval(
+                "select id from provider_usage where provider = 'google_places' and job_id is null order by id desc limit 1"
+            )
+            assert usage_id is not None
+
+        # 3. Admin PUT /v1/admin/limits works end-to-end with JSONB & write_audit
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            login_res = await client.post("/v1/auth/login", json={
+                "email": email,
+                "password": "QuotaPass123!",
+            })
+            assert login_res.status_code == 200
+
+            limit_res = await client.put("/v1/admin/limits", json={
+                "limits": {"test_temp_limit": "42"}
+            })
+            assert limit_res.status_code == 200
+            assert limit_res.json()["limits"]["test_temp_limit"] == "42"
+
+            # 4. Local evidence upload persists bytes & serves them behind auth
+            uri = await upload_evidence(b"fake-png-bytes", "image/png", "png")
+            assert uri.startswith("/api/v1/evidence/")
+            file_name = uri.rsplit("/", 1)[-1]
+            created_file = get_local_evidence_path(file_name)
+            assert created_file is not None and created_file.read_bytes() == b"fake-png-bytes"
+
+            serve_res = await client.get(f"/v1/evidence/{file_name}")
+            assert serve_res.status_code == 200
+            assert serve_res.content == b"fake-png-bytes"
+
+            traversal_res = await client.get("/v1/evidence/..%2F..%2F.env")
+            assert traversal_res.status_code == 404
+    finally:
+        if created_file and created_file.exists():
+            created_file.unlink()
+        async with get_db_pool().acquire() as conn:
+            if user_id:
+                await conn.execute("delete from search_jobs where user_id = $1", user_id)
+                await conn.execute("delete from audit_log where actor_user_id = $1", user_id)
+                await conn.execute("delete from users where id = $1", user_id)
+            await conn.execute("delete from app_limits where key = 'test_temp_limit'")
+            await conn.execute(
+                "delete from provider_usage where provider = 'google_places' and job_id is null"
+            )
+        invalidate_limits_cache()
+        await close_db_pool()

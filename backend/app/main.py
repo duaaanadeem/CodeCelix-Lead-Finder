@@ -4,13 +4,16 @@ OWNER: Muhammad Ali (Database & Auth)
 """
 
 from contextlib import asynccontextmanager
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from app.core.config import settings
 from app.core.db import init_db_pool, close_db_pool, check_db_health
+from app.core.deps import get_current_user
 from app.core.redis import init_redis, close_redis
 from app.core.logging import setup_logging, logger
 from app.core.errors import AppError, app_error_handler
+from app.core.storage import get_local_evidence_path
 from app.modules.identity import auth_router, admin_router
 from app.modules.market import market_router, market_admin_router
 
@@ -88,6 +91,34 @@ def create_app() -> FastAPI:
             app.include_router(results_router)
     except (ImportError, AttributeError):
         pass
+
+    # Mount Search Admin router (Mervat)
+    try:
+        from app.modules.search.admin_router import router as search_admin_router
+        if search_admin_router is not None:
+            app.include_router(search_admin_router)
+    except (ImportError, AttributeError):
+        pass
+
+    # Mount Inspection Admin router (Hammad)
+    try:
+        from app.modules.inspection.admin_router import router as inspection_admin_router
+        if inspection_admin_router is not None:
+            app.include_router(inspection_admin_router)
+    except (ImportError, AttributeError):
+        pass
+
+    # Local dev evidence serving endpoint (screenshots and HTML snapshots)
+    @app.get("/v1/evidence/{file_name}", tags=["Evidence"])
+    async def get_local_evidence(
+        file_name: str,
+        _user: dict = Depends(get_current_user),
+    ):
+        path = get_local_evidence_path(file_name)
+        if path is None:
+            raise HTTPException(status_code=404, detail="Evidence file not found")
+        media_type = "text/html; charset=utf-8" if path.suffix == ".html" else "image/png"
+        return FileResponse(path, media_type=media_type)
 
     return app
 
