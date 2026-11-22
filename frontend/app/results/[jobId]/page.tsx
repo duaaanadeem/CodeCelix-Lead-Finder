@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useMemo } from "react";
+import { useEffect, useState, useMemo, Suspense } from "react"; // Added Suspense here
 import { useParams } from "next/navigation";
 import LeadTable from "@/components/LeadTable";
 import EvidenceDrawer from "@/components/EvidenceDrawer";
@@ -8,7 +8,8 @@ import ExportButtons from "@/components/ExportButtons";
 import { Lead, SearchJob } from "@/types/lead";
 import { Search, Filter, Users, Eye, CheckCircle } from "lucide-react";
 
-export default function ResultsDashboard() {
+// 1. We move the actual dashboard logic into an inner component
+function DashboardContent() {
   const params = useParams();
   const jobId = params.jobId as string;
 
@@ -17,13 +18,11 @@ export default function ResultsDashboard() {
   const [loading, setLoading] = useState(true);
   const [selectedLead, setSelectedLead] = useState<Lead | null>(null);
 
-  // Filtering states
   const [searchTerm, setSearchTerm] = useState("");
   const [hotOnly, setHotOnly] = useState(false);
   const [waTypeFilter, setWaTypeFilter] = useState("ALL");
   const [chatbotFilter, setChatbotFilter] = useState("ALL");
 
-  // Pagination states
   const [currentPage, setCurrentPage] = useState(1);
   const itemsPerPage = 5;
 
@@ -37,7 +36,8 @@ export default function ResultsDashboard() {
 
         if (leadsRes.ok && jobRes.ok) {
           const data = await leadsRes.json();
-          setLeads(Array.isArray(data) ? data : data.leads || []);
+          // 2. Changed data.leads to data.items
+          setLeads(Array.isArray(data) ? data : data.items || []);
           setJob(await jobRes.json());
         } else {
           console.error("API returned an error");
@@ -51,7 +51,6 @@ export default function ResultsDashboard() {
     if (jobId) load();
   }, [jobId]);
 
-  // Filter Logic
   const filteredLeads = useMemo(() => {
     let result = [...leads];
     if (searchTerm) result = result.filter(l => l.business_name.toLowerCase().includes(searchTerm.toLowerCase()));
@@ -61,13 +60,11 @@ export default function ResultsDashboard() {
     return result;
   }, [leads, hotOnly, waTypeFilter, chatbotFilter, searchTerm]);
 
-  // Pagination Logic
   const totalPages = Math.ceil(filteredLeads.length / itemsPerPage);
   const indexOfLastItem = currentPage * itemsPerPage;
   const indexOfFirstItem = indexOfLastItem - itemsPerPage;
   const currentLeads = filteredLeads.slice(indexOfFirstItem, indexOfLastItem);
 
-  // Reset to page 1 whenever a filter changes
   useEffect(() => {
     setCurrentPage(1);
   }, [searchTerm, hotOnly, waTypeFilter, chatbotFilter]);
@@ -80,8 +77,6 @@ export default function ResultsDashboard() {
 
   return (
     <div className="p-8 max-w-7xl mx-auto bg-gray-50 min-h-screen">
-      
-      {/* Header & Export */}
       <div className="flex justify-between items-start mb-6">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Search Results</h1>
@@ -90,7 +85,6 @@ export default function ResultsDashboard() {
         <ExportButtons jobId={jobId} leads={filteredLeads} filters={{}} />
       </div>
 
-      {/* Stats Cards */}
       <div className="grid grid-cols-4 gap-4 mb-6">
         <div className="bg-white p-4 rounded-xl border shadow-sm flex items-center gap-4">
           <div className="relative w-12 h-12 flex items-center justify-center rounded-full bg-purple-100 text-purple-700 font-bold text-sm">
@@ -124,7 +118,6 @@ export default function ResultsDashboard() {
         </div>
       </div>
 
-      {/* Filter Bar */}
       <div className="bg-white p-3 rounded-xl border shadow-sm flex items-center gap-4 mb-6">
         <div className="relative flex-1">
           <Search className="absolute left-3 top-2.5 text-gray-400 w-4 h-4" />
@@ -156,7 +149,6 @@ export default function ResultsDashboard() {
 
       <LeadTable leads={currentLeads} onRowClick={setSelectedLead} />
 
-      {/* Working Pagination Footer */}
       {filteredLeads.length > 0 && (
         <div className="flex justify-between items-center mt-4 text-sm text-gray-500">
            <p>Showing {indexOfFirstItem + 1}-{Math.min(indexOfLastItem, filteredLeads.length)} of {filteredLeads.length} results</p>
@@ -192,5 +184,14 @@ export default function ResultsDashboard() {
 
       {selectedLead && <EvidenceDrawer lead={selectedLead} onClose={() => setSelectedLead(null)} />}
     </div>
+  );
+}
+
+// 2. We wrap the main export in Suspense!
+export default function ResultsDashboard() {
+  return (
+    <Suspense fallback={<div className="p-8 text-center text-gray-500">Loading dashboard...</div>}>
+      <DashboardContent />
+    </Suspense>
   );
 }
