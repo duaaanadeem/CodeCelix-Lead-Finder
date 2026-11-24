@@ -72,6 +72,7 @@ async def export_search_job(
 
     query = f"""
         SELECT
+            b.id AS business_id,
             b.name,
             b.website_url,
             b.address,
@@ -126,6 +127,22 @@ async def export_search_job(
         len(rows),
         json.dumps(filters),
     )
+
+               if rows:
+        await conn.executemany(
+            """
+            INSERT INTO user_exported_businesses (
+                user_id,
+                business_id
+            )
+            VALUES ($1, $2)
+            ON CONFLICT (user_id, business_id) DO NOTHING
+            """,
+            [
+                (user_id, row["business_id"])
+                for row in rows
+            ],
+        )
 
     filename = f"leads-{job_id}.{format}"
 

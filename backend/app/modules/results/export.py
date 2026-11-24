@@ -39,6 +39,20 @@ def _format_value(value):
 
     return value
 
+def _escape_spreadsheet_formula(value):
+    """Prevent CSV and Excel formula injection."""
+    if not isinstance(value, str):
+        return value
+
+    stripped = value.lstrip(" \t\r\n")
+
+    if (
+        value.startswith(("\t", "\r"))
+        or stripped.startswith(("=", "+", "-", "@"))
+    ):
+        return "'" + value
+
+    return value
 
 def create_csv(rows: list[dict]) -> bytes:
     """Create CSV content from lead rows."""
@@ -50,7 +64,7 @@ def create_csv(rows: list[dict]) -> bytes:
 
     for row in rows:
         writer.writerow([
-            _format_value(row.get(key))
+            _escape_spreadsheet_formula(_format_value(row.get(key)))
             for _, key in EXPORT_COLUMNS
         ])
 
@@ -68,7 +82,7 @@ def create_xlsx(rows: list[dict]) -> bytes:
 
     for row in rows:
         worksheet.append([
-            _format_value(row.get(key))
+            _escape_spreadsheet_formula(_format_value(row.get(key)))
             for _, key in EXPORT_COLUMNS
         ])
 

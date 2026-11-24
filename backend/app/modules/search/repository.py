@@ -221,6 +221,7 @@ async def mark_job_enqueue_failed(
         error_message,
     )
 
+
 async def save_discovery_candidates(
     conn: asyncpg.Connection,
     job_id: UUID,
@@ -237,11 +238,48 @@ async def save_discovery_candidates(
     skipped = 0
 
     async with conn.transaction():
+        job = await conn.fetchrow(
+            """
+            SELECT user_id, filters
+            FROM search_jobs
+            WHERE id = $1
+            """,
+            job_id,
+        )
+
+        if job is None:
+            raise ValueError(f"Search job {job_id} not found.")
+
+        filters = job["filters"] or {}
+        if isinstance(filters, str):
+            filters = json.loads(filters)
+
+        exported_business_ids = set()
+
+        if filters.get("exclude_previously_exported", True):
+            exported_rows = await conn.fetch(
+                """
+                SELECT business_id
+                FROM user_exported_businesses
+                WHERE user_id = $1
+                """,
+                job["user_id"],
+            )
+
+            exported_business_ids = {
+                row["business_id"] for row in exported_rows
+            }
+
         for result in candidates:
             business_id = result.business_id
 
-            # Discovery may return candidates that could not be persisted.
             if business_id is None:
+                skipped += 1
+                continue
+
+            business_id = UUID(str(business_id))
+
+            if business_id in exported_business_ids:
                 skipped += 1
                 continue
 
@@ -259,7 +297,7 @@ async def save_discovery_candidates(
                 ON CONFLICT (job_id, business_id) DO NOTHING
                 """,
                 job_id,
-                UUID(str(business_id)),
+                business_id,
                 candidate.city_geoname_id,
             )
 
