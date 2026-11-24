@@ -345,7 +345,7 @@ async def run_search_job_handler(ctx: dict, job_id: str):
                 """
                 UPDATE search_jobs
                 SET status = 'FAILED',
-                    stop_reason = 'WORKER_ERROR',
+                    stop_reason = 'ERROR',
                     finished_at = NOW(),
                     updated_at = NOW()
                 WHERE id = $1
@@ -360,7 +360,7 @@ async def run_search_job_handler(ctx: dict, job_id: str):
                     conn,
                     job_uuid,
                     "job_failed",
-                    {"reason": "WORKER_ERROR"},
+                    {"reason": "ERROR"},
                 )
 
         raise
