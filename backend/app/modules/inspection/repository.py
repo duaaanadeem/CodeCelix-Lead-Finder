@@ -7,39 +7,81 @@ from app.core.db import get_db_pool
 from .schemas import InspectionResult, VendorMatch
 
 
-async def insert_inspection(result: InspectionResult) -> str:
+
+async def insert_inspection(result: InspectionResult, job_id: str) -> str:
     values = result.model_dump()
+
     async with get_db_pool().acquire() as connection:
-        row = await connection.fetchrow(
-            """
-            INSERT INTO inspections (
-                business_id, inspector_version, tier, status, status_detail,
-                has_website, final_url, http_status, pages_checked,
-                wa_number_e164, wa_status, wa_rule, wa_type,
-                wa_type_confidence, wa_source_url, wa_automation_vendor,
-                chatbot_value, chatbot_vendor, chatbot_kind, phone_public,
-                email_public, confidence, signals, evidence_uri,
-                html_snapshot_uri, duration_ms
+        async with connection.transaction():
+            row = await connection.fetchrow(
+                """
+                INSERT INTO inspections (
+                    business_id, inspector_version, tier, status, status_detail,
+                    has_website, final_url, http_status, pages_checked,
+                    wa_number_e164, wa_status, wa_rule, wa_type,
+                    wa_type_confidence, wa_source_url, wa_automation_vendor,
+                    chatbot_value, chatbot_vendor, chatbot_kind, phone_public,
+                    email_public, confidence, signals, evidence_uri,
+                    html_snapshot_uri, duration_ms
+                )
+                VALUES (
+                    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13,
+                    $14, $15, $16, $17, $18, $19, $20, $21, $22, $23::jsonb,
+                    $24, $25, $26
+                )
+                RETURNING id::text
+                """,
+                values["business_id"], values["inspector_version"], values["tier"],
+                values["status"], values["status_detail"], values["has_website"],
+                values["final_url"], values["http_status"], values["pages_checked"],
+                values["wa_number_e164"], values["wa_status"], values["wa_rule"],
+                values["wa_type"], values["wa_type_confidence"], values["wa_source_url"],
+                values["wa_automation_vendor"], values["chatbot_value"],
+                values["chatbot_vendor"], values["chatbot_kind"], values["phone_public"],
+                values["email_public"], values["confidence"],
+                result.signals.model_dump_json(), values["evidence_uri"],
+                values["html_snapshot_uri"], values["duration_ms"],
             )
-            VALUES (
-                $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13,
-                $14, $15, $16, $17, $18, $19, $20, $21, $22, $23::jsonb,
-                $24, $25, $26
+
+            await link_inspection(
+                connection, job_id, values["business_id"], row["id"]
             )
-            RETURNING id::text
-            """,
-            values["business_id"], values["inspector_version"], values["tier"],
-            values["status"], values["status_detail"], values["has_website"],
-            values["final_url"], values["http_status"], values["pages_checked"],
-            values["wa_number_e164"], values["wa_status"], values["wa_rule"],
-            values["wa_type"], values["wa_type_confidence"], values["wa_source_url"],
-            values["wa_automation_vendor"], values["chatbot_value"],
-            values["chatbot_vendor"], values["chatbot_kind"], values["phone_public"],
-            values["email_public"], values["confidence"],
-            result.signals.model_dump_json(), values["evidence_uri"],
-            values["html_snapshot_uri"], values["duration_ms"],
-        )
+
     return row["id"]
+
+
+async def link_inspection(
+    connection, job_id: str, business_id: str, inspection_id: str
+) -> None:
+    row = await connection.fetchval(
+        """
+        UPDATE job_candidates
+        SET inspection_id = $3
+        WHERE job_id = $1
+          AND business_id = $2
+          AND (inspection_id IS NULL OR inspection_id = $3::uuid)
+        RETURNING id
+        """,
+        job_id,
+        business_id,
+        inspection_id,
+    )
+
+    if row is None:
+        raise ValueError(
+            f"Could not link inspection {inspection_id} "
+            f"to candidate {business_id} in job {job_id}"
+        )
+
+
+async def link_existing_inspection(
+    job_id: str, business_id: str, inspection_id: str
+) -> None:
+    async with get_db_pool().acquire() as connection:
+        async with connection.transaction():
+            await link_inspection(
+                connection, job_id, business_id, inspection_id
+            )
 
 
 async def get_fresh_inspection(business_id: str) -> dict[str, Any] | None:

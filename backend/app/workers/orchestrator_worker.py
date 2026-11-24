@@ -258,6 +258,7 @@ async def consume_inspection_events(ctx: dict):
             logger.exception("Failed to process inspection event")
 
 
+
 async def reconcile_inspection_results(ctx: dict):
     """Recover persisted inspection results missed by Redis Pub/Sub."""
 
@@ -271,7 +272,8 @@ async def reconcile_inspection_results(ctx: dict):
             FROM job_candidates jc
             JOIN search_jobs sj ON sj.id = jc.job_id
             WHERE sj.status = 'RUNNING'
-              AND jc.status IN ('INSPECTED', 'FAILED')
+              AND jc.status IN ('QUEUED', 'INSPECTING', 'INSPECTED')
+              AND jc.inspection_id IS NOT NULL
             """
         )
 
@@ -310,7 +312,6 @@ async def reconcile_inspection_results(ctx: dict):
                 "Failed to finalize search job %s",
                 job["id"],
             )
-
 
 async def startup(ctx: dict):
     """Initialize worker resources."""

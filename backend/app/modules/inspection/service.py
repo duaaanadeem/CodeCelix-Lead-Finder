@@ -12,7 +12,11 @@ from .detectors.website import inspect_website
 from .detectors.whatsapp_extract import extract_whatsapp
 from .detectors.whatsapp_type import classify_whatsapp_type
 from .evidence import save_html_snapshot, save_screenshot
-from .repository import get_fresh_inspection, insert_inspection
+from .repository import (
+    get_fresh_inspection,
+    insert_inspection,
+    link_existing_inspection,
+)
 from .signatures import get_chatbot_signatures
 from .schemas import DetectedSignals, InspectionRequest, InspectionResult
 from .tier1_http import fetch_page
@@ -27,6 +31,9 @@ async def inspect_business(request: InspectionRequest) -> tuple[InspectionResult
     if cached:
         cached_values = dict(cached)
         inspection_id = str(cached_values.pop("id", ""))
+        await link_existing_inspection(
+           request.job_id, request.business_id, inspection_id
+          )
         cached_values["signals"] = DetectedSignals.model_validate(
             cached_values.get("signals") or {}
         )
@@ -111,7 +118,7 @@ async def inspect_business(request: InspectionRequest) -> tuple[InspectionResult
         except ValueError as exc:
             result = _failed_result(request, "ERROR", str(exc))
     result.duration_ms = round((monotonic() - started) * 1000)
-    inspection_id = await insert_inspection(result)
+    inspection_id = await insert_inspection(result, request.job_id)
     await _publish_inspection_event(request, result, inspection_id)
     return result, inspection_id
 
@@ -123,7 +130,7 @@ async def persist_failed_inspection(
 ) -> tuple[InspectionResult, str]:
     """Persist and publish a terminal failure so it can be reconciled later."""
     result = _failed_result(request, status, detail)
-    inspection_id = await insert_inspection(result)
+    inspection_id = await insert_inspection(result, request.job_id)
     await _publish_inspection_event(request, result, inspection_id)
     return result, inspection_id
 
