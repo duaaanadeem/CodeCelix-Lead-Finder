@@ -128,7 +128,7 @@ async def export_search_job(
         json.dumps(filters),
     )
 
-               if rows:
+    if rows:
         await conn.executemany(
             """
             INSERT INTO user_exported_businesses (
