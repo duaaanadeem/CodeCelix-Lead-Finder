@@ -42,7 +42,7 @@ class LeadResponse(BaseModel):
     business_name: str
     niche: str
     country: str
-    city: str
+    city: str | None = None
     website: WebsiteResponse
     whatsapp: WhatsAppResponse
     chatbot: ChatbotResponse
