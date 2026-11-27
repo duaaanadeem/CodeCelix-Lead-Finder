@@ -1,4 +1,9 @@
 # Detection Test Lab
 
-40 static fixture pages with deterministic expected outputs (wa.me, Joinchat, WATI, Tidio, iframe, Arabic RTL, etc.).
-Runs on every commit in CI. OWNER: Hammad + Duaa.
+The deterministic fixture matrix in `test_detection_lab.py` covers seeded chatbot script signatures, WhatsApp automation markers, negative chatbot cases, WhatsApp link/number parsing, robots rules, URL safety, and same-origin multi-page crawl limits.
+
+Run it from the backend directory with:
+
+```powershell
+python -m pytest tests\detection_lab -q
+```
