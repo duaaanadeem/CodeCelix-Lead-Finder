@@ -103,3 +103,256 @@ async def test_cookie_authentication_flow():
             assert logout_res.status_code == 200
     finally:
         await close_db_pool()
+
+
+@pytest.mark.asyncio
+async def test_refresh_cookie_path_works_behind_api_proxy():
+    await init_db_pool()
+    try:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            login_res = await client.post("/v1/auth/login", json={
+                "email": "ali@codecelix.com",
+                "password": "SuperPassword123!",
+            })
+            assert login_res.status_code == 200
+            set_cookie_headers = login_res.headers.get_list("set-cookie")
+            refresh_headers = [h for h in set_cookie_headers if h.startswith("refresh_token=")]
+            assert len(refresh_headers) == 1
+            assert "Path=/" in refresh_headers[0]
+            assert "Path=/v1/auth" not in refresh_headers[0]
+    finally:
+        await close_db_pool()
+
+
+@pytest.mark.asyncio
+async def test_password_reset_and_change_flow():
+    import uuid
+    from app.core.db import get_db_pool
+
+    email = f"reset-{uuid.uuid4().hex[:8]}@codecelix.com"
+    initial_pw = "InitialPass123!"
+    reset_pw = "ResetPass456!"
+    final_pw = "FinalPass789!"
+
+    await init_db_pool()
+    try:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            reg = await client.post("/v1/auth/register", json={
+                "email": email,
+                "password": initial_pw,
+                "full_name": "Reset Tester",
+            })
+            assert reg.status_code == 201
+
+            forgot = await client.post("/v1/auth/forgot-password", json={"email": email})
+            assert forgot.status_code == 200
+            token = forgot.json()["reset_token"]
+            assert token and len(token) >= 16
+
+            # Unknown email returns same generic message without token
+            unknown = await client.post("/v1/auth/forgot-password", json={"email": "missing@codecelix.com"})
+            assert unknown.status_code == 200
+            assert unknown.json()["reset_token"] is None
+
+            reset = await client.post("/v1/auth/reset-password", json={
+                "token": token,
+                "new_password": reset_pw,
+            })
+            assert reset.status_code == 200
+
+            # Reusing the same reset token must fail
+            reused = await client.post("/v1/auth/reset-password", json={
+                "token": token,
+                "new_password": final_pw,
+            })
+            assert reused.status_code == 400
+
+            # Old password rejected, new password succeeds
+            bad_login = await client.post("/v1/auth/login", json={"email": email, "password": initial_pw})
+            assert bad_login.status_code == 401
+
+            good_login = await client.post("/v1/auth/login", json={"email": email, "password": reset_pw})
+            assert good_login.status_code == 200
+            old_access = good_login.json()["tokens"]["access_token"]
+            old_refresh = good_login.json()["tokens"]["refresh_token"]
+
+            # Wrong current password on change-password must fail with 401 INVALID_CREDENTIALS
+            wrong_change = await client.post("/v1/auth/change-password", json={
+                "current_password": "WrongPassword123!",
+                "new_password": final_pw,
+            })
+            assert wrong_change.status_code == 401
+            assert wrong_change.json()["code"] == "INVALID_CREDENTIALS"
+
+            # Authenticated user can change password cleanly
+            changed = await client.post("/v1/auth/change-password", json={
+                "current_password": reset_pw,
+                "new_password": final_pw,
+            })
+            assert changed.status_code == 200
+
+            # Old access and refresh tokens from before change-password must be revoked
+            revoked_me = await client.get(
+                "/v1/auth/me",
+                headers={"Authorization": f"Bearer {old_access}"},
+            )
+            assert revoked_me.status_code == 401
+
+            revoked_refresh = await client.post(
+                "/v1/auth/refresh",
+                json={"refresh_token": old_refresh},
+            )
+            assert revoked_refresh.status_code == 401
+
+            # New rotated cookies issued by change-password must work for /me and /refresh
+            me_res = await client.get("/v1/auth/me")
+            assert me_res.status_code == 200
+            assert me_res.json()["email"] == email
+
+            new_refresh_res = await client.post("/v1/auth/refresh")
+            assert new_refresh_res.status_code == 200
+
+            # Expired reset token must be rejected
+            expired_forgot = await client.post("/v1/auth/forgot-password", json={"email": email})
+            assert expired_forgot.status_code == 200
+            expired_tok = expired_forgot.json()["reset_token"]
+            async with get_db_pool().acquire() as conn:
+                await conn.execute(
+                    """
+                    update user_action_tokens
+                    set expires_at = now() - interval '1 minute'
+                    where user_id = (select id from users where email = $1)
+                      and purpose = 'PASSWORD_RESET'
+                    """,
+                    email,
+                )
+            expired_reset = await client.post("/v1/auth/reset-password", json={
+                "token": expired_tok,
+                "new_password": initial_pw,
+            })
+            assert expired_reset.status_code == 400
+    finally:
+        async with get_db_pool().acquire() as conn:
+            await conn.execute("delete from users where email = $1", email)
+        await close_db_pool()
+
+
+@pytest.mark.asyncio
+async def test_quota_audit_usage_storage_and_admin_mounts():
+    import uuid
+    from pathlib import Path
+    from app.core.audit import write_audit
+    from app.core.db import get_db_pool
+    from app.core.errors import QuotaExceededError
+    from app.core.limits import invalidate_limits_cache
+    from app.core.storage import get_local_evidence_path, upload_evidence
+    from app.core.usage import record_usage
+    from app.modules.identity.quota import check_user_quota
+
+    openapi_paths = set(app.openapi()["paths"].keys())
+    assert "/v1/admin/costs" in openapi_paths
+    assert "/v1/admin/chatbot-signatures" in openapi_paths
+    assert "/v1/evidence/{file_name}" in openapi_paths
+
+    email = f"quota-{uuid.uuid4().hex[:8]}@codecelix.com"
+    created_file: Path | None = None
+    user_id: str | None = None
+
+    await init_db_pool()
+    try:
+        async with get_db_pool().acquire() as conn:
+            row = await conn.fetchrow(
+                """
+                insert into users (email, password_hash, full_name, role, daily_lead_cap)
+                values ($1, $2, 'Quota Admin', 'admin', 30)
+                returning id::text
+                """,
+                email,
+                hash_password("QuotaPass123!"),
+            )
+            user_id = row["id"]
+
+            # 1. Quota check works against v_user_daily_usage without active jobs
+            assert await check_user_quota(conn, user_id, 20) == 30
+
+            # Insert an active QUEUED job consuming 20 of 30 leads today
+            await conn.execute(
+                """
+                insert into search_jobs (user_id, country, niche, lead_count, status)
+                values ($1, 'AE', 'REAL_ESTATE', 20, 'QUEUED')
+                """,
+                user_id,
+            )
+            assert await check_user_quota(conn, user_id, 10) == 10
+            with pytest.raises(QuotaExceededError):
+                await check_user_quota(conn, user_id, 11)
+
+            # 2. write_audit & record_usage write cleanly to audit_log & provider_usage
+            await write_audit(
+                conn,
+                actor_user_id=user_id,
+                action="TEST_ACTION",
+                entity_type="users",
+                entity_id=user_id,
+                metadata={"source": "pytest"},
+            )
+            await record_usage(
+                conn,
+                job_id=None,
+                provider="google_places",
+                operation="text_search",
+                units=1,
+                cost_usd=0.032,
+                metadata={"ignored": True},
+            )
+            audit_count = await conn.fetchval(
+                "select count(*) from audit_log where actor_user_id = $1 and action = 'TEST_ACTION'",
+                user_id,
+            )
+            assert audit_count == 1
+            usage_id = await conn.fetchval(
+                "select id from provider_usage where provider = 'google_places' and job_id is null order by id desc limit 1"
+            )
+            assert usage_id is not None
+
+        # 3. Admin PUT /v1/admin/limits works end-to-end with JSONB & write_audit
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            login_res = await client.post("/v1/auth/login", json={
+                "email": email,
+                "password": "QuotaPass123!",
+            })
+            assert login_res.status_code == 200
+
+            limit_res = await client.put("/v1/admin/limits", json={
+                "limits": {"test_temp_limit": "42"}
+            })
+            assert limit_res.status_code == 200
+            assert limit_res.json()["limits"]["test_temp_limit"] == "42"
+
+            # 4. Local evidence upload persists bytes & serves them behind auth
+            uri = await upload_evidence(b"fake-png-bytes", "image/png", "png")
+            assert uri.startswith("/api/v1/evidence/")
+            file_name = uri.rsplit("/", 1)[-1]
+            created_file = get_local_evidence_path(file_name)
+            assert created_file is not None and created_file.read_bytes() == b"fake-png-bytes"
+
+            serve_res = await client.get(f"/v1/evidence/{file_name}")
+            assert serve_res.status_code == 200
+            assert serve_res.content == b"fake-png-bytes"
+
+            traversal_res = await client.get("/v1/evidence/..%2F..%2F.env")
+            assert traversal_res.status_code == 404
+    finally:
+        if created_file and created_file.exists():
+            created_file.unlink()
+        async with get_db_pool().acquire() as conn:
+            if user_id:
+                await conn.execute("delete from search_jobs where user_id = $1", user_id)
+                await conn.execute("delete from audit_log where actor_user_id = $1", user_id)
+                await conn.execute("delete from users where id = $1", user_id)
+            await conn.execute("delete from app_limits where key = 'test_temp_limit'")
+            await conn.execute(
+                "delete from provider_usage where provider = 'google_places' and job_id is null"
+            )
+        invalidate_limits_cache()
+        await close_db_pool()

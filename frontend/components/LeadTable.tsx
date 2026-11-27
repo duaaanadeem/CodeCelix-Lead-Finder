@@ -11,8 +11,8 @@ interface Props {
 
 function getNestedValue(obj: unknown, path: string): unknown {
   return path.split(".").reduce<unknown>((acc, key) => {
-    if (acc && typeof acc === "object") return (acc as Record<string, unknown>)[key];
-    return undefined;
+    if (acc === null || typeof acc !== "object") return undefined;
+    return (acc as Record<string, unknown>)[key];
   }, obj);
 }
 
@@ -38,7 +38,7 @@ export default function LeadTable({ leads, onRowClick }: Props) {
     else { setSortKey(key); setSortDir("asc"); }
   };
 
-  if (leads.length === 0) return <div className="text-center py-12 text-gray-500 border rounded-lg bg-white">No leads match the current filters.</div>;
+  if (leads.length === 0) return <div className="text-center py-12 text-gray-500 border rounded-lg bg-white">No leads found. Waiting for backend data...</div>;
 
   return (
     <div className="overflow-hidden border border-gray-200 rounded-xl bg-white shadow-sm">
@@ -72,8 +72,10 @@ export default function LeadTable({ leads, onRowClick }: Props) {
                 )}
               </td>
               <td className="px-4 py-3">
-                <div className="flex items-center gap-1 text-green-700 font-medium">
-                  <Check size={14} className="bg-green-100 rounded-full p-0.5" /> Confirmed
+                <div className="font-medium text-gray-900">{lead.whatsapp.number}</div>
+                <div className={`flex items-center gap-1 text-xs font-medium mt-1 ${lead.whatsapp.status === "CONFIRMED" ? "text-green-700" : "text-yellow-600"}`}>
+                  <Check size={12} className={`${lead.whatsapp.status === "CONFIRMED" ? "bg-green-100" : "bg-yellow-100"} rounded-full p-0.5`} /> 
+                  {lead.whatsapp.status}
                 </div>
               </td>
               <td className="px-4 py-3">

@@ -31,7 +31,9 @@ class _CandidateStub:
 
 
 def _candidate(**overrides) -> Candidate:
-    return Candidate(name="Acme Clinic", source="google_places", **overrides)
+    overrides.setdefault("name", "Acme Clinic")
+    overrides.setdefault("source", "google_places")
+    return Candidate(**overrides)
 
 
 def test_place_id_match() -> None:

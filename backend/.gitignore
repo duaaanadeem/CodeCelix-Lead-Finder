@@ -43,3 +43,7 @@ htmlcov/
 .idea/
 *.swp
 *.swo
+
+# Local data caches and evidence storage
+.geonames_cache/
+.evidence/

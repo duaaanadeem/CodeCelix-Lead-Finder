@@ -9,6 +9,7 @@ from .schemas import InspectionResult, VendorMatch
 
 async def insert_inspection(result: InspectionResult, job_id: str) -> str:
     values = result.model_dump()
+
     async with get_db_pool().acquire() as connection:
         async with connection.transaction():
             row = await connection.fetchrow(

@@ -200,3 +200,102 @@ async def list_users(conn: asyncpg.Connection, limit: int = 50, offset: int = 0)
         limit,
         offset,
     )
+
+
+async def invalidate_action_tokens(
+    conn: asyncpg.Connection,
+    user_id: str,
+    purpose: str,
+) -> None:
+    """Mark any previously issued unused action tokens for this purpose as consumed."""
+    await conn.execute(
+        """
+        update user_action_tokens
+        set used_at = now()
+        where user_id = $1 and purpose = $2 and used_at is null
+        """,
+        user_id,
+        purpose,
+    )
+
+
+async def create_action_token(
+    conn: asyncpg.Connection,
+    user_id: str,
+    purpose: str,
+    token_hash: str,
+    expires_at: datetime,
+) -> None:
+    await conn.execute(
+        """
+        insert into user_action_tokens (user_id, purpose, token_hash, expires_at)
+        values ($1, $2, $3, $4)
+        """,
+        user_id,
+        purpose,
+        token_hash,
+        expires_at,
+    )
+
+
+async def get_action_token_by_hash(
+    conn: asyncpg.Connection,
+    purpose: str,
+    token_hash: str,
+) -> asyncpg.Record | None:
+    return await conn.fetchrow(
+        """
+        select id, user_id, purpose, expires_at, used_at
+        from user_action_tokens
+        where purpose = $1 and token_hash = $2
+        """,
+        purpose,
+        token_hash,
+    )
+
+
+async def mark_action_token_used(conn: asyncpg.Connection, token_id: str) -> asyncpg.Record | None:
+    return await conn.fetchrow(
+        """
+        update user_action_tokens
+        set used_at = now()
+        where id = $1 and used_at is null
+        returning id
+        """,
+        token_id,
+    )
+
+
+async def update_user_password(
+    conn: asyncpg.Connection,
+    user_id: str,
+    password_hash: str,
+) -> None:
+    await conn.execute(
+        """
+        update users
+        set password_hash = $2,
+            failed_login_count = 0,
+            locked_until = null
+        where id = $1
+        """,
+        user_id,
+        password_hash,
+    )
+
+
+async def revoke_all_user_refresh_tokens(
+    conn: asyncpg.Connection,
+    user_id: str,
+    reason: str = "PASSWORD_CHANGED",
+) -> None:
+    await conn.execute(
+        """
+        update refresh_tokens
+        set revoked_at = coalesce(revoked_at, now()),
+            revoked_reason = coalesce(revoked_reason, $2)
+        where user_id = $1 and revoked_at is null
+        """,
+        user_id,
+        reason,
+    )
