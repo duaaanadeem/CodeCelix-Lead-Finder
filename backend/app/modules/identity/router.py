@@ -17,6 +17,11 @@ from app.modules.identity.schemas import (
     RefreshRequest,
     TokenResponse,
     UserResponse,
+    ForgotPasswordRequest,
+    ForgotPasswordResponse,
+    ResetPasswordRequest,
+    ChangePasswordRequest,
+    StatusMessageResponse,
 )
 
 router = APIRouter(prefix="/v1/auth", tags=["Authentication"])
@@ -26,7 +31,7 @@ def _set_auth_cookies(response: Response, access_token: str, refresh_token: str)
     """Helper to set secure HttpOnly cookies for access and refresh tokens."""
     is_prod = settings.ENVIRONMENT == "production"
 
-    # Access token cookie (valid across entire API)
+    # Access token cookie (valid across entire API & Next.js proxy)
     response.set_cookie(
         key="access_token",
         value=access_token,
@@ -38,7 +43,7 @@ def _set_auth_cookies(response: Response, access_token: str, refresh_token: str)
         path="/",
     )
 
-    # Refresh token cookie
+    # Refresh token cookie on path='/' so both /v1/auth/* and Next.js /api/v1/auth/* receive it
     response.set_cookie(
         key="refresh_token",
         value=refresh_token,
@@ -47,13 +52,14 @@ def _set_auth_cookies(response: Response, access_token: str, refresh_token: str)
         expires=settings.REFRESH_TOKEN_LIFE,
         samesite="lax",
         secure=is_prod,
-        path="/v1/auth",
+        path="/",
     )
 
 
 def _clear_auth_cookies(response: Response) -> None:
-    """Helper to clear auth cookies on logout."""
+    """Helper to clear auth cookies on logout (including legacy /v1/auth path)."""
     response.delete_cookie(key="access_token", path="/")
+    response.delete_cookie(key="refresh_token", path="/")
     response.delete_cookie(key="refresh_token", path="/v1/auth")
 
 
@@ -153,3 +159,48 @@ async def me(current_user: dict = Depends(get_current_user)):
         daily_lead_cap=current_user["daily_lead_cap"],
         created_at=current_user["created_at"],
     )
+
+
+@router.post("/forgot-password", response_model=ForgotPasswordResponse)
+async def forgot_password(
+    req: ForgotPasswordRequest,
+    conn: asyncpg.Connection = Depends(get_db),
+):
+    message, reset_token = await service.request_password_reset(conn=conn, email=req.email)
+    return ForgotPasswordResponse(message=message, reset_token=reset_token)
+
+
+@router.post("/reset-password", response_model=StatusMessageResponse)
+async def reset_password(
+    req: ResetPasswordRequest,
+    response: Response,
+    conn: asyncpg.Connection = Depends(get_db),
+):
+    await service.reset_password_with_token(
+        conn=conn,
+        raw_token=req.token,
+        new_password=req.new_password,
+    )
+    _clear_auth_cookies(response)
+    return StatusMessageResponse(message="Password updated successfully. Please sign in again.")
+
+
+@router.post("/change-password", response_model=StatusMessageResponse)
+async def change_password(
+    req: ChangePasswordRequest,
+    response: Response,
+    current_user: dict = Depends(get_current_user),
+    conn: asyncpg.Connection = Depends(get_db),
+):
+    tokens, _ = await service.change_password(
+        conn=conn,
+        user_id=str(current_user["id"]),
+        current_password=req.current_password,
+        new_password=req.new_password,
+    )
+    _set_auth_cookies(
+        response=response,
+        access_token=tokens.access_token,
+        refresh_token=tokens.refresh_token,
+    )
+    return StatusMessageResponse(message="Password changed successfully.")

@@ -1,19 +1,21 @@
 "use client";
 
 import { useState, useMemo } from "react";
-import { Lead } from "@/types/lead";
 import { Check, X, ExternalLink, Eye } from "lucide-react";
+import { Lead } from "@/types/lead";
 
 interface Props {
   leads: Lead[];
   onRowClick: (lead: Lead) => void;
 }
 
-function getNestedValue(obj: unknown, path: string): unknown {
-  return path.split(".").reduce<unknown>((acc, key) => {
-    if (acc && typeof acc === "object") return (acc as Record<string, unknown>)[key];
+function getNestedValue(obj: Record<string, unknown>, path: string): string | number | boolean | undefined {
+  return path.split(".").reduce((acc: unknown, key) => {
+    if (acc && typeof acc === "object") {
+      return (acc as Record<string, unknown>)[key];
+    }
     return undefined;
-  }, obj);
+  }, obj) as string | number | boolean | undefined;
 }
 
 export default function LeadTable({ leads, onRowClick }: Props) {
@@ -21,24 +23,24 @@ export default function LeadTable({ leads, onRowClick }: Props) {
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
 
   const sortedLeads = useMemo(() => {
-    if (!sortKey) return leads;
-    return [...leads].sort((a, b) => {
-      const av = getNestedValue(a, sortKey);
-      const bv = getNestedValue(b, sortKey);
-      if (av === bv) return 0;
-      if (av == null) return 1;
-      if (bv == null) return -1;
-      const result = String(av) > String(bv) ? 1 : -1;
-      return sortDir === "asc" ? result : -result;
-    });
-  }, [leads, sortKey, sortDir]);
+  if (!sortKey) return leads;
+  return [...leads].sort((a, b) => {
+    const av = getNestedValue(a as unknown as Record<string, unknown>, sortKey);
+    const bv = getNestedValue(b as unknown as Record<string, unknown>, sortKey);
+    if (av === bv) return 0;
+    if (av == null) return 1;
+    if (bv == null) return -1;
+    const result = av > bv ? 1 : -1;
+    return sortDir === "asc" ? result : -result;
+  });
+}, [leads, sortKey, sortDir]);
 
   const handleSort = (key: string) => {
     if (sortKey === key) setSortDir(sortDir === "asc" ? "desc" : "asc");
     else { setSortKey(key); setSortDir("asc"); }
   };
 
-  if (leads.length === 0) return <div className="text-center py-12 text-gray-500 border rounded-lg bg-white">No leads match the current filters.</div>;
+  if (leads.length === 0) return <div className="text-center py-12 text-gray-500 border rounded-lg bg-white">No leads found. Waiting for backend data...</div>;
 
   return (
     <div className="overflow-hidden border border-gray-200 rounded-xl bg-white shadow-sm">
@@ -72,8 +74,10 @@ export default function LeadTable({ leads, onRowClick }: Props) {
                 )}
               </td>
               <td className="px-4 py-3">
-                <div className="flex items-center gap-1 text-green-700 font-medium">
-                  <Check size={14} className="bg-green-100 rounded-full p-0.5" /> Confirmed
+                <div className="font-medium text-gray-900">{lead.whatsapp.number}</div>
+                <div className={`flex items-center gap-1 text-xs font-medium mt-1 ${lead.whatsapp.status === "CONFIRMED" ? "text-green-700" : "text-yellow-600"}`}>
+                  <Check size={12} className={`${lead.whatsapp.status === "CONFIRMED" ? "bg-green-100" : "bg-yellow-100"} rounded-full p-0.5`} /> 
+                  {lead.whatsapp.status}
                 </div>
               </td>
               <td className="px-4 py-3">

@@ -31,7 +31,6 @@ import { createSearchJob, getCities, getMarkets } from "@/lib/api/search";
 import {
   COUNTRY_LABELS,
   DEFAULT_FILTERS,
-  FALLBACK_MARKETS,
   LEAD_COUNT_DEFAULT,
   LEAD_COUNT_MAX,
   LEAD_COUNT_MIN,
@@ -76,6 +75,7 @@ export default function SearchForm() {
 
   const [markets, setMarkets] = useState<Market[]>([]);
   const [marketsLoading, setMarketsLoading] = useState(true);
+  const [marketsError, setMarketsError] = useState<string | null>(null);
 
   const [country, setCountry] = useState("");
   const [niche, setNiche] = useState("");
@@ -99,11 +99,21 @@ export default function SearchForm() {
 
   useEffect(() => {
     let active = true;
-    getMarkets().then((list) => {
-      if (!active) return;
-      setMarkets(list.length > 0 ? list : FALLBACK_MARKETS);
-      setMarketsLoading(false);
-    });
+    getMarkets()
+      .then((list) => {
+        if (!active) return;
+        setMarkets(list);
+        setMarketsError(null);
+      })
+      .catch((error) => {
+        if (!active) return;
+        console.warn("Failed to load markets:", error);
+        setMarkets([]);
+        setMarketsError("Could not load markets. Please refresh the page and try again.");
+      })
+      .finally(() => {
+        if (active) setMarketsLoading(false);
+      });
     return () => {
       active = false;
     };
@@ -118,6 +128,11 @@ export default function SearchForm() {
       .then((list) => {
         if (!active) return;
         setCityPool(list);
+      })
+      .catch((error) => {
+        if (!active) return;
+        console.warn("Failed to load cities:", error);
+        setCityPool([]);
       })
       .finally(() => {
         if (active) setCitiesLoading(false);
@@ -145,6 +160,11 @@ export default function SearchForm() {
       })
         .then((list) => {
           if (active && requestId === cityRequestId.current) setFilteredCities(list);
+        })
+        .catch((error) => {
+          if (!active || requestId !== cityRequestId.current) return;
+          console.warn("Failed to filter cities:", error);
+          setFilteredCities([]);
         })
         .finally(() => {
           if (active && requestId === cityRequestId.current) setCitiesLoading(false);
@@ -463,6 +483,13 @@ export default function SearchForm() {
                   </span>
                 )}
               </div>
+
+              {marketsError && (
+                <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700">
+                  <AlertTriangle size={15} className="mt-0.5 shrink-0" />
+                  <span>{marketsError}</span>
+                </div>
+              )}
 
               <div className="mt-5">
                 <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500">

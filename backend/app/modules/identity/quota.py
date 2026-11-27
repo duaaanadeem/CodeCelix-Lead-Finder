@@ -5,33 +5,42 @@ OWNER: Muhammad Ali (Database & Auth)
 """
 
 import asyncpg
-from app.core.errors import QuotaExceededError
+from app.core.errors import QuotaExceededError, UnauthorizedError
 from app.core.limits import get_limit
 
 
 async def check_user_quota(conn: asyncpg.Connection, user_id: str, requested_leads: int) -> int:
     """Check if the user has enough daily quota remaining.
-    
+
     Returns remaining quota or raises QuotaExceededError.
     """
-    row = await conn.fetchrow(
+    user_cap = await conn.fetchval(
+        "select daily_lead_cap from users where id = $1",
+        user_id,
+    )
+    if user_cap is None:
+        exists = await conn.fetchval("select exists(select 1 from users where id = $1)", user_id)
+        if not exists:
+            raise UnauthorizedError("User does not exist")
+
+    if user_cap is not None:
+        effective_cap = int(user_cap)
+    else:
+        default_cap = await get_limit("daily_lead_cap_per_user", default=None, conn=conn)
+        if default_cap is None:
+            default_cap = await get_limit("default_daily_lead_cap", default=500, conn=conn)
+        effective_cap = int(default_cap)
+
+    leads_used = await conn.fetchval(
         """
-        select remaining_leads, effective_cap, total_usage
+        select coalesce(leads_used, 0)
         from v_user_daily_usage
         where user_id = $1
+          and usage_date = (now() at time zone 'UTC')::date
         """,
         user_id,
     )
-
-    if row is not None:
-        remaining = row["remaining_leads"]
-    else:
-        # User has no jobs today: check their cap vs default
-        user_cap = await conn.fetchval(
-            "select daily_lead_cap from users where id = $1", user_id
-        )
-        default_cap = await get_limit("default_daily_lead_cap", default=500, conn=conn)
-        remaining = user_cap if user_cap is not None else default_cap
+    remaining = max(0, effective_cap - int(leads_used or 0))
 
     if remaining < requested_leads:
         raise QuotaExceededError(
