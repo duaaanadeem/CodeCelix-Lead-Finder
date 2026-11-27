@@ -34,6 +34,7 @@ from app.modules.discovery.providers.base import (
     ProviderRateLimitError,
 )
 from app.modules.discovery.providers.registry import ProviderRegistry
+from app.modules.discovery.resilience import CircuitOpenError
 from app.modules.discovery.schemas import (
     Candidate,
     DiscoveryQuery,
@@ -215,8 +216,10 @@ def _patch_job_repository(
     monkeypatch,
     *,
     existing_by_place: dict[str, tuple[ExistingBusiness, ...]] | None = None,
+    insert_result: str | None = None,
+    conflict: tuple[ExistingBusiness, ...] = (),
 ) -> dict:
-    calls: dict = {"insert": []}
+    calls: dict = {"insert": [], "conflict": []}
     existing_by_place = existing_by_place or {}
 
     async def fake_suppression(conn, candidate):
@@ -227,10 +230,11 @@ def _patch_job_repository(
 
     async def fake_insert(conn, **kwargs):
         calls["insert"].append(kwargs)
-        return None
+        return insert_result
 
     async def fake_conflict(conn, **kwargs):
-        return []
+        calls["conflict"].append(kwargs)
+        return list(conflict)
 
     monkeypatch.setattr(repository, "load_suppression_entries", fake_suppression)
     monkeypatch.setattr(repository, "find_matching_businesses", fake_find)
@@ -349,6 +353,80 @@ async def test_run_discovery_returns_structured_provider_errors(monkeypatch) -> 
     assert report.errors[0].provider == "fake"
     assert report.errors[0].error_type == "ProviderRateLimitError"
     assert report.errors[0].status_code == 429
+
+
+@pytest.mark.asyncio
+async def test_run_discovery_returns_structured_circuit_open_error(monkeypatch) -> None:
+    _patch_market_and_keywords(monkeypatch)
+    provider = FakeProvider(error=CircuitOpenError("circuit breaker is open"))
+
+    report = await service.run_discovery(
+        None,
+        country="AE",
+        niche="CLINICS",
+        city_ids=[292223],
+        registry=_registry(provider),
+    )
+
+    assert report.stats.provider_calls == 0
+    assert report.stats.normalized == 0
+    assert report.candidates == ()
+    assert len(report.errors) == 1
+    assert report.errors[0].provider == "fake"
+    assert report.errors[0].error_type == "CircuitOpenError"
+    assert report.errors[0].message == "circuit breaker is open"
+    assert report.errors[0].status_code is None
+    assert provider.closed is True
+
+
+@pytest.mark.asyncio
+async def test_run_discovery_continues_other_providers_after_circuit_open(
+    monkeypatch,
+) -> None:
+    _patch_market_and_keywords(monkeypatch)
+    broken = FakeProvider(error=CircuitOpenError("circuit breaker is open"))
+    broken.metadata = ProviderMetadata(name="broken", display_name="Broken")
+    healthy = FakeProvider(
+        pages=[
+            ProviderPage(
+                provider="healthy",
+                candidates=[
+                    Candidate(name="Healthy", source="google_places", place_id="p-ok")
+                ],
+            )
+        ]
+    )
+    healthy.metadata = ProviderMetadata(name="healthy", display_name="Healthy")
+    registry = ProviderRegistry()
+    registry.register_provider("broken", lambda: broken)
+    registry.register_provider("healthy", lambda: healthy)
+
+    async def no_suppression(conn, candidate):
+        return []
+
+    async def no_existing_businesses(conn, candidate):
+        return []
+
+    monkeypatch.setattr(repository, "load_suppression_entries", no_suppression)
+    monkeypatch.setattr(repository, "find_matching_businesses", no_existing_businesses)
+
+    report = await service.run_discovery(
+        None,
+        country="AE",
+        niche="CLINICS",
+        city_ids=[292223],
+        registry=registry,
+    )
+
+    assert [item.candidate.name for item in report.new_candidates] == ["Healthy"]
+    assert len(report.errors) == 1
+    assert report.errors[0].provider == "broken"
+    assert report.errors[0].error_type == "CircuitOpenError"
+    assert report.stats.provider_calls == 1
+    assert broken.queries != []
+    assert healthy.queries != []
+    assert broken.closed is True
+    assert healthy.closed is True
 
 
 @pytest.mark.asyncio
@@ -512,7 +590,7 @@ async def test_run_discovery_for_job_processes_every_candidate_in_order(
             ),
             "Blocked": BusinessPersistenceOutcome(
                 status=BusinessPersistenceStatus.BLOCKED,
-                blockers=("google_places_terms_allow_permanent_place_id_only",),
+                blockers=("business_persistence_blocked",),
             ),
         },
     )
@@ -566,9 +644,7 @@ async def test_run_discovery_for_job_processes_every_candidate_in_order(
         "Unresolved",
         "Blocked",
     ]
-    assert result.candidates[-1].blockers == (
-        "google_places_terms_allow_permanent_place_id_only",
-    )
+    assert result.candidates[-1].blockers == ("business_persistence_blocked",)
     assert result.candidates[0].candidate.country == "US"
     assert result.candidates[0].candidate.niche == "OTHER"
 
@@ -620,7 +696,7 @@ async def test_run_discovery_for_job_continues_after_handoff_validation_error(
 
 
 @pytest.mark.asyncio
-async def test_run_discovery_for_job_keeps_google_only_candidate_blocked(
+async def test_run_discovery_for_job_persists_new_google_and_reuses_existing_google(
     monkeypatch,
 ) -> None:
     new_google = _job_candidate(
@@ -644,6 +720,7 @@ async def test_run_discovery_for_job_keeps_google_only_candidate_blocked(
     calls = _patch_job_repository(
         monkeypatch,
         existing_by_place={"p-existing": (existing_business,)},
+        insert_result=_BUSINESS_TWO,
     )
 
     result = await service.run_discovery_for_job(
@@ -653,20 +730,40 @@ async def test_run_discovery_for_job_keeps_google_only_candidate_blocked(
         niche="CLINICS",
     )
 
-    blocked, reused = result.candidates
-    assert blocked.persistence_outcome.status is BusinessPersistenceStatus.BLOCKED
-    assert blocked.business_id is None
-    assert blocked.inspection_handoff is None
-    assert "google_places_terms_allow_permanent_place_id_only" in blocked.blockers
+    created, reused = result.candidates
+    assert created.persistence_outcome.status is BusinessPersistenceStatus.CREATED
+    assert created.business_id == _BUSINESS_TWO
+    assert created.can_inspect is True
+    assert created.inspection_handoff is not None
+    assert created.inspection_handoff["business_id"] == _BUSINESS_TWO
+    assert created.inspection_handoff["source"] == "google_places"
     assert reused.persistence_outcome.status is BusinessPersistenceStatus.EXISTING
     assert reused.business_id == _BUSINESS_ONE
     assert reused.can_inspect is True
     assert reused.inspection_handoff is not None
     assert reused.inspection_handoff["business_id"] == _BUSINESS_ONE
     assert reused.inspection_handoff["source"] == "google_places"
-    assert result.business_ids == (_BUSINESS_ONE,)
-    assert len(result.inspection_handoffs) == 1
-    assert calls["insert"] == []
+    assert result.business_ids == (_BUSINESS_TWO, _BUSINESS_ONE)
+    assert len(result.inspection_handoffs) == 2
+    assert calls["insert"] == [
+        {
+            "name": "Google New",
+            "source": "google_places",
+            "country": "AE",
+            "niche": "CLINICS",
+            "place_id": "p-new",
+            "canonical_domain": None,
+            "external_ref": None,
+            "website_url": None,
+            "phone_e164": None,
+            "city": "Dubai",
+            "city_geoname_id": None,
+            "address": None,
+            "lat": None,
+            "lng": None,
+            "maps_url": None,
+        }
+    ]
 
 
 def test_job_orchestration_public_exports() -> None:

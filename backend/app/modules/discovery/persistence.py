@@ -1,17 +1,12 @@
 """Policy-gated business persistence for discovered candidates.
 
 Discovery owns creating or reusing permanent ``businesses`` rows. Google Places
-candidates may reuse an existing business found by a strong identity, but a new
-Google-only row remains blocked: Google permits permanent storage of
-``place_id`` only, while ``businesses`` requires ``name`` plus approved
-``country``/``niche`` scope. A future Google creation path needs an explicit
-policy decision or an approved non-Google permanent source for the same
-business.
+candidates use ``place_id`` as their permanent identity, while ``external_ref``
+is treated as transient provider metadata. Non-Google candidates require a
+strong identity (canonical domain or source + external reference).
 
-Non-Google candidates are persisted only when Market/search has supplied the
-scope and the candidate carries a strong identity (canonical domain or
-source + external reference). Phone-only and ambiguous matches are returned for
-manual review and are never auto-merged.
+All candidates require Market/search-supplied scope before creation. Phone-only
+and ambiguous matches are returned for manual review and are never auto-merged.
 """
 
 from __future__ import annotations
@@ -35,16 +30,8 @@ if TYPE_CHECKING:
 
 _GOOGLE_SOURCE = "google_places"
 _TRANSIENT_GOOGLE_FIELDS = (
-    "name",
-    "address",
-    "website_url",
-    "canonical_domain",
     "phone",
-    "phone_e164",
     "external_ref",
-    "lat",
-    "lng",
-    "maps_url",
     "provider_metadata",
 )
 
@@ -109,6 +96,16 @@ def _candidate_domain(candidate: Candidate) -> str | None:
     )
 
 
+def _persistent_identity(
+    candidate: Candidate,
+    source: str,
+    place_id: str | None,
+) -> tuple[str | None, str | None]:
+    if source == _GOOGLE_SOURCE:
+        return place_id, None
+    return None, (candidate.external_ref or "").strip() or None
+
+
 def prepare_business_persistence(
     candidate: Candidate,
     *,
@@ -141,23 +138,19 @@ def prepare_business_persistence(
 
     if source == _GOOGLE_SOURCE:
         transient_fields = _TRANSIENT_GOOGLE_FIELDS
-        blockers.append("google_places_terms_allow_permanent_place_id_only")
-        blockers.append(
-            "google_places_permanent_business_creation_requires_approved_non_google_source"
-        )
-        blockers.append("businesses_requires_name_country_niche")
         if not place_id:
             blockers.append("candidate_has_no_google_place_id")
-        can_persist = False
     else:
         domain = _candidate_domain(candidate)
         external_ref = (candidate.external_ref or "").strip()
         has_strong_identity = bool(domain or (external_ref and source))
         if not has_strong_identity:
             blockers.append("candidate_requires_strong_identity_for_creation")
-        if country_code is None or niche_code is None:
-            blockers.append("approved_country_niche_scope_required")
-        can_persist = not blockers
+
+    if country_code is None or niche_code is None:
+        blockers.append("approved_country_niche_scope_required")
+
+    can_persist = not blockers
 
     return BusinessPersistencePlan(
         source=source,
@@ -292,15 +285,18 @@ async def persist_business_candidate(
             )
 
         canonical_domain = _candidate_domain(candidate)
+        persistent_place_id, persistent_external_ref = _persistent_identity(
+            candidate, source, plan.place_id
+        )
         created_id = await repository.insert_business_if_absent(
             conn,
             name=candidate.name,
             source=source,
             country=plan.country,
             niche=plan.niche,
-            place_id=None,
+            place_id=persistent_place_id,
             canonical_domain=canonical_domain,
-            external_ref=candidate.external_ref,
+            external_ref=persistent_external_ref,
             website_url=candidate.website_url,
             phone_e164=candidate.phone_e164,
             city=plan.city,
@@ -314,17 +310,17 @@ async def persist_business_candidate(
             return BusinessPersistenceOutcome(
                 status=BusinessPersistenceStatus.CREATED,
                 business_id=created_id,
-                reason="business created from an approved permanent source",
+                reason="business created from an approved discovery source",
                 match_kind=dedup.kind,
             )
 
         conflict_matches = _unique_businesses(
             await repository.find_businesses_by_strong_identity(
                 conn,
-                place_id=None,
+                place_id=persistent_place_id,
                 canonical_domain=canonical_domain,
                 source=source,
-                external_ref=candidate.external_ref,
+                external_ref=persistent_external_ref,
             )
         )
         if len(conflict_matches) == 1:
