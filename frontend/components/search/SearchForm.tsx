@@ -200,6 +200,7 @@ export default function SearchForm() {
   );
 
   const handleCountryChange = (nextCountry: string) => {
+    if (nextCountry === country) return;
     setCountry(nextCountry);
     setNiche("");
     setSelected({});

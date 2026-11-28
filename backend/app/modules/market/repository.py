@@ -90,7 +90,7 @@ async def search_cities(
         args.append(admin1.strip())
         where.append(f"(admin1_code = ${len(args)} or lower(admin1) = lower(${len(args)}))")
 
-    order_prefix = "0"
+    order_prefix: str | None = None
     if q and q.strip():
         term = _escape_like(q.strip().lower())
         args.append(term + "%")
@@ -111,13 +111,18 @@ async def search_cities(
     where_sql = " and ".join(where)
     total = await conn.fetchval(f"select count(*) from cities where {where_sql}", *args)
 
+    order_sql = (
+        f"{order_prefix}, population desc nulls last, name"
+        if order_prefix
+        else "population desc nulls last, name"
+    )
     args.append(limit)
     rows = await conn.fetch(
         f"""
         select geoname_id, country, admin1_code, admin1, name, lat, lng, population
         from cities
         where {where_sql}
-        order by {order_prefix}, population desc nulls last, name
+        order by {order_sql}
         limit ${len(args)}
         """,
         *args,

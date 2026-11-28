@@ -52,7 +52,9 @@ class Settings(BaseSettings):
     S3_SECRET_ACCESS_KEY: str | None = None
 
     # Discovery Providers
+    DISCOVERY_PROVIDERS: str = "auto"
     GOOGLE_PLACES_API_KEY: str | None = None
+    OVERPASS_API_URL: str = "https://overpass-api.de/api/interpreter"
     YELP_API_KEY: str | None = None
     COMPANIES_HOUSE_API_KEY: str | None = None
 

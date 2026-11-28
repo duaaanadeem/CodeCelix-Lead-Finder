@@ -520,4 +520,89 @@ def build_google_places_registry(
     return registry
 
 
-build_default_registry = build_google_places_registry
+def build_overpass_registry(
+    *,
+    base_url: str | None = None,
+    settings_obj: Any | None = None,
+) -> ProviderRegistry:
+    """Build an OpenStreetMap Overpass registry from shared settings."""
+
+    from app.core.config import get_settings
+    from .providers.overpass import OverpassConfig, OverpassProvider
+
+    runtime_settings = settings_obj if settings_obj is not None else get_settings()
+    resolved_url = (
+        base_url
+        or getattr(runtime_settings, "OVERPASS_API_URL", None)
+        or "https://overpass-api.de/api/interpreter"
+    )
+
+    registry = ProviderRegistry()
+    registry.register_provider(
+        "osm",
+        lambda: OverpassProvider(OverpassConfig(base_url=resolved_url)),
+    )
+    return registry
+
+
+def build_default_registry(
+    *,
+    api_key: str | None = None,
+    settings_obj: Any | None = None,
+) -> ProviderRegistry:
+    """Build the default discovery provider registry from shared settings.
+
+    When ``DISCOVERY_PROVIDERS`` is ``auto`` (the default), Google Places is
+    registered first whenever ``GOOGLE_PLACES_API_KEY`` is configured, and
+    OpenStreetMap Overpass (``osm``) is always registered as a keyless
+    supplement/fallback.
+    """
+
+    from app.core.config import get_settings
+    from .providers.google_places import GooglePlacesConfig, GooglePlacesProvider
+    from .providers.overpass import OverpassConfig, OverpassProvider
+
+    runtime_settings = settings_obj if settings_obj is not None else get_settings()
+    resolved_key = api_key or getattr(runtime_settings, "GOOGLE_PLACES_API_KEY", None)
+    resolved_overpass_url = (
+        getattr(runtime_settings, "OVERPASS_API_URL", None)
+        or "https://overpass-api.de/api/interpreter"
+    )
+    raw_providers = (
+        getattr(runtime_settings, "DISCOVERY_PROVIDERS", "auto") or "auto"
+    ).strip()
+
+    registry = ProviderRegistry()
+    if raw_providers.lower() == "auto":
+        if resolved_key:
+            registry.register_provider(
+                "google_places",
+                lambda: GooglePlacesProvider(GooglePlacesConfig(api_key=resolved_key)),
+            )
+        registry.register_provider(
+            "osm",
+            lambda: OverpassProvider(OverpassConfig(base_url=resolved_overpass_url)),
+        )
+        return registry
+
+    selected = [item.strip().lower() for item in raw_providers.split(",") if item.strip()]
+    if not selected:
+        raise ValueError("DISCOVERY_PROVIDERS must list at least one provider")
+
+    for name in selected:
+        if name == "google_places":
+            if not resolved_key:
+                raise ValueError("GOOGLE_PLACES_API_KEY is not configured")
+            registry.register_provider(
+                "google_places",
+                lambda: GooglePlacesProvider(GooglePlacesConfig(api_key=resolved_key)),
+            )
+        elif name in {"osm", "overpass"}:
+            registry.register_provider(
+                "osm",
+                lambda: OverpassProvider(OverpassConfig(base_url=resolved_overpass_url)),
+            )
+        else:
+            raise ValueError(f"Unsupported discovery provider: {name!r}")
+
+    return registry

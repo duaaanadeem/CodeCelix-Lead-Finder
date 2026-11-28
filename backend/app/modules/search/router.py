@@ -30,6 +30,14 @@ router = APIRouter(
 )
 
 
+def _serialize_job(job: asyncpg.Record | dict) -> dict:
+    data = dict(job)
+    shortfall = data.get("shortfall")
+    if isinstance(shortfall, str):
+        data["shortfall"] = json.loads(shortfall)
+    return data
+
+
 @router.post(
     "",
     response_model=SearchJobCreatedResponse,
@@ -47,7 +55,7 @@ async def create_search_job(
     )
 
     return {
-        "job": job,
+        "job": _serialize_job(job),
         "message": "Search job created successfully",
     }
 
@@ -59,12 +67,13 @@ async def get_search_history(
     conn: asyncpg.Connection = Depends(get_db),
     current_user: dict = Depends(get_current_user),
 ):
-    return await service.get_job_history(
+    jobs = await service.get_job_history(
         conn=conn,
         user_id=UUID(str(current_user["id"])),
         limit=limit,
         offset=offset,
     )
+    return [_serialize_job(job) for job in jobs]
 
 
 @router.get(
@@ -76,11 +85,12 @@ async def get_search_job(
     conn: asyncpg.Connection = Depends(get_db),
     current_user: dict = Depends(get_current_user),
 ):
-    return await service.get_job(
+    job = await service.get_job(
         conn=conn,
         job_id=job_id,
         user_id=UUID(str(current_user["id"])),
     )
+    return _serialize_job(job)
 
 
 @router.post(
@@ -92,11 +102,12 @@ async def cancel_search_job(
     conn: asyncpg.Connection = Depends(get_db),
     current_user: dict = Depends(get_current_user),
 ):
-    return await service.cancel_job(
+    job = await service.cancel_job(
         conn=conn,
         job_id=job_id,
         user_id=UUID(str(current_user["id"])),
     )
+    return _serialize_job(job)
 
 
 @router.get("/{job_id}/events")
@@ -134,9 +145,11 @@ async def stream_job_events(
             for event in events:
                 cursor = event["id"]
 
-                payload = json.dumps(
-                    event["payload"],
-                    default=str,
+                raw_payload = event["payload"]
+                payload = (
+                    raw_payload
+                    if isinstance(raw_payload, str)
+                    else json.dumps(raw_payload, default=str)
                 )
 
                 yield (

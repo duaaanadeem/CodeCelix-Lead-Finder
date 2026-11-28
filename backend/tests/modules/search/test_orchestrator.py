@@ -89,3 +89,19 @@ async def test_process_inspection_result_ignores_inactive_job():
 
     evaluate.assert_not_awaited()
     finalize.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_reap_stale_jobs_skips_completed_discovery():
+    from app.modules.search.reaper import reap_stale_jobs
+
+    conn = AsyncMock()
+    conn.fetch = AsyncMock(return_value=[])
+    ctx = make_db_context(conn)
+
+    reaped = await reap_stale_jobs(ctx["db_pool"], stale_minutes=2)
+
+    assert reaped == []
+    sql = conn.fetch.call_args[0][0]
+    assert "COALESCE(discovery_state->>'status', '') <> 'COMPLETED'" in sql
+    assert "error_message =" in sql

@@ -120,6 +120,24 @@ function normalizeStatus(value: unknown): JobStatus {
   return JOB_STATUSES.has(status) ? status : "QUEUED";
 }
 
+function normalizeShortfall(value: unknown): Record<string, number> | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  const record = value as Record<string, unknown>;
+  const source =
+    typeof record.breakdown === "object" &&
+    record.breakdown !== null &&
+    !Array.isArray(record.breakdown)
+      ? (record.breakdown as Record<string, unknown>)
+      : record;
+
+  const entries: Record<string, number> = {};
+  for (const [key, raw] of Object.entries(source)) {
+    const count = asNumber(raw);
+    if (count !== undefined) entries[key] = count;
+  }
+  return Object.keys(entries).length > 0 ? entries : null;
+}
+
 export function normalizeJob(payload: unknown, fallbackId: string): SearchJob {
   const root = asRecord(payload);
   const record = asRecord(root.job ?? root.data ?? payload);
@@ -131,9 +149,12 @@ export function normalizeJob(payload: unknown, fallbackId: string): SearchJob {
     accepted_count: asNumber(record.accepted_count) ?? 0,
     candidates_seen: asNumber(record.candidates_seen) ?? asNumber(record.candidates),
     inspected_count: asNumber(record.inspected_count) ?? asNumber(record.inspected),
-    shortfall: (record.shortfall as Record<string, number> | null | undefined) ?? null,
+    shortfall: normalizeShortfall(record.shortfall),
     shortfall_message:
-      asString(record.shortfall_message) ?? asString(record.message) ?? null,
+      asString(record.shortfall_message) ??
+      asString(asRecord(record.shortfall).message) ??
+      asString(record.message) ??
+      null,
     error_message: asString(record.error_message) ?? null,
     estimate: normalizeEstimate(record.estimate),
     created_at: asString(record.created_at),
@@ -178,10 +199,13 @@ export function applyJobEvent(
   if (leadCount !== undefined) next.lead_count = leadCount;
 
   if (record.shortfall !== undefined) {
-    next.shortfall = (record.shortfall as Record<string, number> | null) ?? null;
+    next.shortfall = normalizeShortfall(record.shortfall);
   }
 
-  const shortfallMessage = asString(record.shortfall_message) ?? asString(record.message);
+  const shortfallMessage =
+    asString(record.shortfall_message) ??
+    asString(asRecord(record.shortfall).message) ??
+    asString(record.message);
   if (shortfallMessage) next.shortfall_message = shortfallMessage;
   if (asString(record.error_message)) next.error_message = asString(record.error_message);
 
