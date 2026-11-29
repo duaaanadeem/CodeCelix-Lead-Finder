@@ -4,6 +4,7 @@ from collections.abc import Iterable
 
 from app.modules.inspection.schemas import VendorMatch
 
+from .vendor_signatures import match_vendor_signatures
 
 GENERIC_MARKERS = ("chat-widget", "livechat", "chatwoot", "intercom", "crisp", "tawk.to")
 
@@ -13,7 +14,13 @@ def detect_chatbot(
     script_sources: Iterable[str] = (),
     vendor_matches: Iterable[VendorMatch] = (),
 ) -> dict[str, object]:
-    matches = list(vendor_matches)
+    sources = list(script_sources)
+    matches = match_vendor_signatures(
+        page_text,
+        sources,
+        vendor_matches,
+        chatbot=True,
+    )
     if matches:
         match = matches[0]
         return {
@@ -22,7 +29,6 @@ def detect_chatbot(
             "chatbot_kind": match.kind or "UNKNOWN_WIDGET",
             "matched_signatures": match.matched_signatures,
         }
-    sources = list(script_sources)
     haystack = f"{page_text} {' '.join(sources)}".lower()
     if any(marker in haystack for marker in GENERIC_MARKERS):
         return {
