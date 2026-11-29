@@ -4,12 +4,16 @@ import asyncio
 
 import httpx
 
+from .repository import is_job_running, mark_candidate_inspecting
 from .schemas import InspectionRequest
 from .service import inspect_business, persist_failed_inspection
 
 
 async def on_inspection_requested(ctx: dict, payload: dict) -> dict:
     request = InspectionRequest.model_validate(payload)
+    if not await is_job_running(request.job_id):
+        return {"skipped": True, "reason": "job_not_running"}
+    await mark_candidate_inspecting(request.job_id, request.business_id)
     last_error: Exception | None = None
     for attempt in range(3):
         try:

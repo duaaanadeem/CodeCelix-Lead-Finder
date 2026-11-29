@@ -113,3 +113,92 @@ async def test_cached_inspection_is_linked_and_event_published(monkeypatch):
         request.job_id, request.business_id, cached["id"], "OK"
     )
     publish.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_cached_inspection_handles_uuid_and_json_string_signals(monkeypatch):
+    from uuid import UUID
+
+    request = InspectionRequest(
+        job_id="11111111-1111-1111-1111-111111111111",
+        business_id="22222222-2222-2222-2222-222222222222",
+        name="Example Business",
+        website_url="https://example.com",
+        source="google_places",
+    )
+    cached = {
+        "id": "33333333-3333-3333-3333-333333333333",
+        "business_id": UUID(request.business_id),
+        "inspector_version": "1.0",
+        "tier": 1,
+        "status": "OK",
+        "status_detail": None,
+        "has_website": True,
+        "final_url": "https://example.com",
+        "http_status": 200,
+        "pages_checked": 1,
+        "wa_number_e164": None,
+        "wa_status": None,
+        "wa_rule": None,
+        "wa_type": "UNKNOWN",
+        "wa_type_confidence": None,
+        "wa_source_url": None,
+        "wa_automation_vendor": None,
+        "chatbot_value": "NO",
+        "chatbot_vendor": None,
+        "chatbot_kind": None,
+        "phone_public": None,
+        "email_public": None,
+        "confidence": None,
+        "signals": '{"website": {"has_website": true}}',
+        "evidence_uri": None,
+        "html_snapshot_uri": None,
+        "duration_ms": 5,
+    }
+    monkeypatch.setattr(service, "get_fresh_inspection", AsyncMock(return_value=cached))
+    monkeypatch.setattr(service, "link_existing_inspection", AsyncMock())
+    monkeypatch.setattr(service, "publish_event", AsyncMock())
+
+    result, inspection_id = await service.inspect_business(request)
+
+    assert result.business_id == request.business_id
+    assert result.signals.website["has_website"] is True
+    assert inspection_id == cached["id"]
+
+
+@pytest.mark.asyncio
+async def test_robots_allowed_follows_redirect(monkeypatch):
+    import httpx
+    from app.modules.inspection import safety
+
+    safety._robots_cache.clear()
+    seen_urls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_urls.append(str(request.url))
+        if str(request.url) == "https://example.com/robots.txt":
+            return httpx.Response(301, headers={"location": "https://www.example.com/robots.txt"})
+        return httpx.Response(200, text="User-agent: *\nAllow: /\n")
+
+    transport = httpx.MockTransport(handler)
+    real_client = httpx.AsyncClient
+
+    class DummySemaphore:
+        def release(self):
+            pass
+
+    monkeypatch.setattr(safety, "validate_url", lambda _url: None)
+    monkeypatch.setattr(safety, "acquire_domain_slot", AsyncMock(return_value=DummySemaphore()))
+    monkeypatch.setattr(
+        safety.httpx,
+        "AsyncClient",
+        lambda **kwargs: real_client(transport=transport, **{k: v for k, v in kwargs.items() if k != "transport"}),
+    )
+
+    allowed = await safety.robots_allowed("https://example.com/contact")
+
+    assert allowed is True
+    assert seen_urls == [
+        "https://example.com/robots.txt",
+        "https://www.example.com/robots.txt",
+    ]

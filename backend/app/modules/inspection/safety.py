@@ -4,7 +4,7 @@ import asyncio
 import ipaddress
 import socket
 import time
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import urljoin, urlsplit, urlunsplit
 from urllib.robotparser import RobotFileParser
 
 import httpx
@@ -106,37 +106,52 @@ async def robots_allowed(url: str) -> bool:
         return parser is None or parser.can_fetch(USER_AGENT, url)
 
     robots_url = urlunsplit((parsed.scheme, parsed.netloc, "/robots.txt", "", ""))
-    semaphore = await acquire_domain_slot(robots_url)
+    current_url = robots_url
     try:
         async with httpx.AsyncClient(
             follow_redirects=False,
             timeout=httpx.Timeout(5.0),
             headers={"User-Agent": USER_AGENT},
         ) as client:
-            async with client.stream("GET", robots_url) as response:
-                if 400 <= response.status_code < 500:
-                    _robots_cache[host_key] = (now, None)
-                    return True
-                if response.status_code != 200:
-                    _robots_cache[host_key] = (now, False)
-                    return False
-                chunks = bytearray()
-                async for chunk in response.aiter_bytes():
-                    remaining = MAX_ROBOTS_BYTES - len(chunks)
-                    if remaining <= 0:
+            for redirect_number in range(6):
+                validate_url(current_url)
+                semaphore = await acquire_domain_slot(current_url)
+                try:
+                    async with client.stream("GET", current_url) as response:
+                        if response.is_redirect:
+                            location = response.headers.get("location")
+                            if redirect_number == 5 or not location:
+                                _robots_cache[host_key] = (now, False)
+                                return False
+                            current_url = urljoin(current_url, location)
+                            continue
+                        if 400 <= response.status_code < 500:
+                            _robots_cache[host_key] = (now, None)
+                            return True
+                        if response.status_code != 200:
+                            _robots_cache[host_key] = (now, False)
+                            return False
+                        chunks = bytearray()
+                        async for chunk in response.aiter_bytes():
+                            remaining = MAX_ROBOTS_BYTES - len(chunks)
+                            if remaining <= 0:
+                                break
+                            chunks.extend(chunk[:remaining])
+                            if len(chunk) > remaining:
+                                break
+                        body = bytes(chunks)
                         break
-                    chunks.extend(chunk[:remaining])
-                    if len(chunk) > remaining:
-                        break
-                body = bytes(chunks)
-    except (httpx.HTTPError, OSError):
+                finally:
+                    semaphore.release()
+            else:
+                _robots_cache[host_key] = (now, False)
+                return False
+    except (httpx.HTTPError, OSError, ValueError):
         _robots_cache[host_key] = (now, False)
         return False
-    finally:
-        semaphore.release()
 
     parser = RobotFileParser()
-    parser.set_url(robots_url)
+    parser.set_url(current_url)
     parser.parse(body[:MAX_ROBOTS_BYTES].decode("utf-8", errors="replace").splitlines())
     _robots_cache[host_key] = (now, parser)
     return parser.can_fetch(USER_AGENT, url)

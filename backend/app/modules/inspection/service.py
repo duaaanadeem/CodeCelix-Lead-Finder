@@ -1,5 +1,6 @@
 """Coordinator for website inspection, persistence, and event publication."""
 
+import json
 import re
 from time import monotonic
 
@@ -34,15 +35,17 @@ async def inspect_business(request: InspectionRequest) -> tuple[InspectionResult
     if cached:
         cached_values = dict(cached)
         inspection_id = str(cached_values.pop("id", ""))
+        cached_values["business_id"] = str(cached_values["business_id"])
         await link_existing_inspection(
             request.job_id,
             request.business_id,
             inspection_id,
             str(cached_values["status"]),
         )
-        cached_values["signals"] = DetectedSignals.model_validate(
-            cached_values.get("signals") or {}
-        )
+        raw_signals = cached_values.get("signals")
+        if isinstance(raw_signals, str):
+            raw_signals = json.loads(raw_signals)
+        cached_values["signals"] = DetectedSignals.model_validate(raw_signals or {})
         result = InspectionResult.model_validate(cached_values)
         await _publish_inspection_event(request, result, inspection_id)
         return result, inspection_id

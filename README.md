@@ -1,3 +1,94 @@
+# CodeCelix Lead Finder
+
+WhatsApp-first B2B lead discovery and website inspection platform.
+
+---
+
+## ⚙️ Full-Stack Configuration & Running Locally
+
+### Prerequisites
+- **Python:** 3.12+
+- **Node.js:** 20+
+- **PostgreSQL:** 16+
+- **Redis:** 5+ (e.g. local Redis / WSL / Docker / portable `redis-server.exe` on Windows)
+
+### 1. Backend Configuration
+```bash
+cd backend
+pip install -e .
+```
+
+Copy `backend/.env.example` to `backend/.env` and update values as needed:
+- `DATABASE_URL` — PostgreSQL connection string (e.g. `postgresql://postgres:yourpass@localhost:5432/leadfinder`)
+- `REDIS_URL` — Redis URL (default: `redis://localhost:6379/0`)
+- `AUTH_SECRET` & `REFRESH_SECRET` — random JWT signing secrets
+- `DISCOVERY_PROVIDERS` — `auto` (default: uses Google Places when key is set + OpenStreetMap Overpass), or `osm` / `google_places`
+- `GOOGLE_PLACES_API_KEY` — optional Google Places API (New) key; if omitted or rate-limited, OpenStreetMap Overpass (`OVERPASS_API_URL`) runs automatically without an API key or billing account
+- *(Optional Tier 2 browser inspection + screenshots)*:
+  ```bash
+  pip install playwright
+  python -m playwright install chromium
+  ```
+
+### 2. Database Setup (Migrations, Seeds & Cities)
+Run the SQL migration and seed files against your PostgreSQL database:
+```bash
+psql -U postgres -d leadfinder -f backend/db/migrations/001_init_schema.sql
+psql -U postgres -d leadfinder -f backend/db/seeds/002_seed.sql
+```
+Then load the GeoNames city catalog into `cities` (from `backend/`):
+```bash
+python -m app.modules.market.geonames_loader
+```
+
+### 3. Run All Services Locally (Separate Terminals)
+
+1. **Redis** (port `6379`):
+   ```bash
+   redis-server
+   ```
+
+2. **FastAPI Backend API** (from `backend/`):
+   ```bash
+   cd backend
+   python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --timeout-keep-alive 65
+   ```
+
+3. **Orchestrator Worker** (from `backend/` — runs discovery, queues inspections, evaluates leads):
+   ```bash
+   cd backend
+   python -m arq app.workers.orchestrator_worker.WorkerSettings
+   ```
+
+4. **Website Inspector Worker** (from `backend/` — crawls business websites for WhatsApp & chatbots):
+   ```bash
+   cd backend
+   python -m arq app.workers.inspector_worker.WorkerSettings
+   ```
+
+5. **Frontend Web App** (from `frontend/`):
+   ```bash
+   cd frontend
+   npm install
+   npm run dev
+   ```
+   Open [http://localhost:3000](http://localhost:3000) in your browser.
+
+### 4. Tests & Checks
+- **Backend tests:**
+  ```bash
+  cd backend
+  python -m pytest tests/ -q
+  ```
+- **Frontend lint & build:**
+  ```bash
+  cd frontend
+  npm run lint
+  npm run build
+  ```
+
+---
+
 # CodeCelix Lead Finder - Results Dashboard
 
 This module is the frontend Results Dashboard for the CodeCelix Lead Finder. It displays the discovered leads, allows users to filter and sort the data, view evidence of WhatsApp/chatbot detection, provide feedback, and export the data to CSV or XLSX.
@@ -33,19 +124,20 @@ This module is the frontend Results Dashboard for the CodeCelix Lead Finder. It 
 1. Navigate to the frontend folder:
    ```bash
    cd frontend
-Install dependencies (if you haven't already):
+   ```
+2. Install dependencies (if you haven't already):
+   ```bash
+   npm install
+   npm install lucide-react xlsx
+   ```
+3. Start the development server:
+   ```bash
+   npm run dev
+   ```
+4. Open your browser and go to:
+   http://localhost:3000/results/test-123
 
-bash
-npm install
-npm install lucide-react xlsx
-Start the development server:
-
-bash
-npm run dev
-Open your browser and go to:
-http://localhost:3000/results/test-123
-
-(Note: test-123 is a dummy Job ID used for testing. In production, this ID will be passed by the Search Form).
+   *(Note: test-123 is a dummy Job ID used for testing. In production, this ID will be passed by the Search Form).*
 
 🔗 API Integration (For Backend Team)
 Currently, the dashboard uses mock data when the API is unreachable. When the backend endpoints are ready, the dashboard expects the following contracts (aligned with the project spec):

@@ -64,10 +64,13 @@ async def link_inspection(
     last_error = (
         inspection_status if candidate_status == "FAILED" else None
     )
+    reject_reason = (
+        "INSPECTION_FAILED" if candidate_status == "FAILED" else None
+    )
     row = await connection.fetchval(
         """
         UPDATE job_candidates
-        SET inspection_id = $3, status = $4, last_error = $5
+        SET inspection_id = $3, status = $4, last_error = $5, reject_reason = $6
         WHERE job_id = $1
           AND business_id = $2
           AND (inspection_id IS NULL OR inspection_id = $3::uuid)
@@ -78,6 +81,7 @@ async def link_inspection(
         inspection_id,
         candidate_status,
         last_error,
+        reject_reason,
     )
     if row is None:
         raise ValueError(
@@ -104,7 +108,7 @@ async def get_fresh_inspection(business_id: str) -> dict[str, Any] | None:
     async with get_db_pool().acquire() as connection:
         return await connection.fetchrow(
             """
-            SELECT id::text, business_id, inspector_version, tier, status, status_detail,
+            SELECT id::text, business_id::text, inspector_version, tier, status, status_detail,
                    has_website, final_url, http_status, pages_checked,
                    wa_number_e164, wa_status, wa_rule, wa_type,
                    wa_type_confidence, wa_source_url, wa_automation_vendor,
@@ -145,3 +149,31 @@ async def load_chatbot_signatures() -> list[VendorMatch]:
         )
         match.matched_signatures.append(f"{row['match_type']}:{row['pattern']}")
     return list(matches.values())
+
+
+async def is_job_running(job_id: str) -> bool:
+    """Return True if the search job still exists and is RUNNING."""
+    async with get_db_pool().acquire() as connection:
+        status = await connection.fetchval(
+            "SELECT status FROM search_jobs WHERE id = $1",
+            job_id,
+        )
+    return status == "RUNNING"
+
+
+async def mark_candidate_inspecting(job_id: str, business_id: str) -> None:
+    """Mark a queued candidate as actively INSPECTING."""
+    async with get_db_pool().acquire() as connection:
+        await connection.execute(
+            """
+            UPDATE job_candidates
+            SET status = 'INSPECTING',
+                attempts = attempts + 1,
+                updated_at = NOW()
+            WHERE job_id = $1
+              AND business_id = $2
+              AND status IN ('DISCOVERED', 'QUEUED')
+            """,
+            job_id,
+            business_id,
+        )

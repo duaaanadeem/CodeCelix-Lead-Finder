@@ -144,11 +144,22 @@ export function normalizeJob(payload: unknown, fallbackId: string): SearchJob {
 
   return {
     id: asString(record.id) ?? asString(record.job_id) ?? fallbackId,
+    country: asString(record.country) ?? null,
+    niche: asString(record.niche) ?? null,
     status: normalizeStatus(record.status),
+    stop_reason: asString(record.stop_reason) ?? null,
     lead_count: asNumber(record.lead_count) ?? asNumber(record.requested_count) ?? 0,
     accepted_count: asNumber(record.accepted_count) ?? 0,
     candidates_seen: asNumber(record.candidates_seen) ?? asNumber(record.candidates),
+    queued_count: asNumber(record.queued_count),
+    inspecting_count: asNumber(record.inspecting_count),
     inspected_count: asNumber(record.inspected_count) ?? asNumber(record.inspected),
+    rejected_count: asNumber(record.rejected_count),
+    failed_count: asNumber(record.failed_count),
+    discovery_status: asString(record.discovery_status) ?? null,
+    discovery_queries_done: asNumber(record.discovery_queries_done),
+    discovery_queries_total: asNumber(record.discovery_queries_total),
+    current_city: asString(record.current_city) ?? null,
     shortfall: normalizeShortfall(record.shortfall),
     shortfall_message:
       asString(record.shortfall_message) ??
@@ -158,6 +169,7 @@ export function normalizeJob(payload: unknown, fallbackId: string): SearchJob {
     error_message: asString(record.error_message) ?? null,
     estimate: normalizeEstimate(record.estimate),
     created_at: asString(record.created_at),
+    started_at: asString(record.started_at) ?? null,
     finished_at: asString(record.finished_at) ?? null,
   };
 }
@@ -255,10 +267,26 @@ export async function getSearchJob(jobId: string): Promise<SearchJob> {
   return normalizeJob(payload, jobId);
 }
 
-export async function cancelSearchJob(jobId: string): Promise<{ id: string; status: JobStatus }> {
+export async function getSearchJobs(limit = 50, offset = 0): Promise<SearchJob[]> {
+  const payload = await apiGet(`/search-jobs?limit=${limit}&offset=${offset}`);
+  const root = asRecord(payload);
+  const list = Array.isArray(payload) ? payload : root.items ?? root.jobs ?? [];
+  if (!Array.isArray(list)) return [];
+  return list.map((item, idx) => normalizeJob(item, `job-${idx}`));
+}
+
+export async function cancelSearchJob(jobId: string): Promise<SearchJob> {
   const payload = await apiPost(`/search-jobs/${jobId}/cancel`);
-  const record = asRecord(payload);
-  return { id: asString(record.id) ?? jobId, status: normalizeStatus(record.status ?? "CANCELLED") };
+  return normalizeJob(payload, jobId);
+}
+
+export async function resumeSearchJob(jobId: string): Promise<SearchJob> {
+  const payload = await apiPost(`/search-jobs/${jobId}/resume`);
+  return normalizeJob(payload, jobId);
+}
+
+export async function deleteSearchJob(jobId: string): Promise<void> {
+  await api.delete(`/search-jobs/${jobId}`);
 }
 
 interface JobEventHandlers {

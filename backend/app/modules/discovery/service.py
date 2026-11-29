@@ -17,7 +17,7 @@ publishing, Search-owned table writes, or cursor persistence.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
@@ -255,6 +255,7 @@ async def run_discovery(
     provider: DiscoveryProvider | None = None,
     fanout_settings: FanoutSettings | None = None,
     grid_settings: GridSettings | None = None,
+    on_progress: Callable[[dict[str, Any]], Awaitable[bool | None]] | None = None,
 ) -> DiscoveryReport:
     """Run discovery without persisting businesses or publishing events.
 
@@ -325,9 +326,28 @@ async def run_discovery(
     seen_strong_keys: set[str] = set()
 
     try:
+        total_queries = len(queries)
+        stop_early = False
+        if on_progress is not None:
+            keep_going = await on_progress(
+                {
+                    "status": "DISCOVERING",
+                    "queries_executed": 0,
+                    "total_queries": total_queries,
+                    "candidates_found": 0,
+                    "current_city": queries[0].city if queries else None,
+                }
+            )
+            if keep_going is False:
+                stop_early = True
+
         for planned in queries:
+            if stop_early:
+                break
             queries_executed += 1
             for current_provider in providers:
+                if stop_early:
+                    break
                 metadata = getattr(current_provider, "metadata", None)
                 provider_name = getattr(
                     metadata,
@@ -365,12 +385,39 @@ async def run_discovery(
                         seen_strong_keys.update(strong_keys)
                         unique_candidates.append(candidate)
 
+                    if on_progress is not None:
+                        keep_going = await on_progress(
+                            {
+                                "status": "DISCOVERING",
+                                "queries_executed": queries_executed,
+                                "total_queries": total_queries,
+                                "candidates_found": len(unique_candidates),
+                                "current_city": planned.city,
+                                "provider": provider_name,
+                            }
+                        )
+                        if keep_going is False:
+                            stop_early = True
+                            break
+
                     cursor = advance_cursor(
                         planned,
                         cursor,
                         next_page_token=page.next_page_token,
                         result_count=len(page.candidates),
                     )
+            if on_progress is not None and not stop_early:
+                keep_going = await on_progress(
+                    {
+                        "status": "DISCOVERING",
+                        "queries_executed": queries_executed,
+                        "total_queries": total_queries,
+                        "candidates_found": len(unique_candidates),
+                        "current_city": planned.city,
+                    }
+                )
+                if keep_going is False:
+                    stop_early = True
     finally:
         if providers_owned:
             for current_provider in providers:
@@ -430,6 +477,7 @@ async def run_discovery_for_job(
     provider: DiscoveryProvider | None = None,
     fanout_settings: FanoutSettings | None = None,
     grid_settings: GridSettings | None = None,
+    on_progress: Callable[[dict[str, Any]], Awaitable[bool | None]] | None = None,
 ) -> DiscoveryJobReport:
     """Run discovery for one caller-supplied job and persist reusable businesses.
 
@@ -439,20 +487,24 @@ async def run_discovery_for_job(
     """
 
     job_uuid = _job_uuid(job_id)
-    report = await run_discovery(
-        conn,
-        country=country,
-        niche=niche,
-        city_ids=city_ids,
-        all_cities=all_cities,
-        registry=registry,
-        provider=provider,
-        fanout_settings=fanout_settings,
-        grid_settings=grid_settings,
-    )
+    discovery_kwargs: dict[str, Any] = {
+        "country": country,
+        "niche": niche,
+        "city_ids": city_ids,
+        "all_cities": all_cities,
+        "registry": registry,
+        "provider": provider,
+        "fanout_settings": fanout_settings,
+        "grid_settings": grid_settings,
+    }
+    if on_progress is not None:
+        discovery_kwargs["on_progress"] = on_progress
+    report = await run_discovery(conn, **discovery_kwargs)
 
     results: list[DiscoveryJobCandidateResult] = []
-    for assessment in report.candidates:
+    total_candidates = len(report.candidates)
+    total_queries = len(report.queries)
+    for idx, assessment in enumerate(report.candidates, start=1):
         candidate = assessment.candidate
         outcome = await persist_business_candidate(
             conn,
@@ -489,6 +541,16 @@ async def run_discovery_for_job(
                 handoff_error=handoff_error,
             )
         )
+        if on_progress is not None and (idx % 20 == 0 or idx == total_candidates):
+            await on_progress(
+                {
+                    "status": "SAVING_CANDIDATES",
+                    "queries_executed": total_queries,
+                    "total_queries": total_queries,
+                    "candidates_found": total_candidates,
+                    "saved_candidates": idx,
+                }
+            )
 
     return DiscoveryJobReport(
         job_id=job_uuid,

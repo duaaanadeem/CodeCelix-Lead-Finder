@@ -1,13 +1,15 @@
 "use client";
 
 import { useEffect, useState, useMemo, Suspense } from "react";
+import Link from "next/link";
 import { useParams } from "next/navigation";
+import AuthGuard from "@/components/auth/AuthGuard";
 import LeadTable from "@/components/LeadTable";
 import EvidenceDrawer from "@/components/EvidenceDrawer";
 import ExportButtons from "@/components/ExportButtons";
 import FilterBar from "@/components/FilterBar";
 import { Lead, SearchJob } from "@/types/lead";
-import { Users, Eye, CheckCircle, AlertTriangle } from "lucide-react";
+import { Users, Eye, CheckCircle, AlertTriangle, ArrowLeft } from "lucide-react";
 
 function DashboardContent() {
   const params = useParams();
@@ -65,13 +67,19 @@ function DashboardContent() {
   if (loading) return <div className="p-8 text-center text-gray-500">Loading…</div>;
 
   const totalCandidates = job?.candidates_seen || 0;
-  const inspected = job?.inspected || 0;
+  const inspected = job?.inspected_count ?? job?.inspected ?? 0;
   const progressPercent = job && job.lead_count > 0 ? Math.round((job.accepted_count / job.lead_count) * 100) : 0;
 
   return (
     <div className="p-8 max-w-7xl mx-auto bg-gray-50 min-h-screen">
-      <div className="flex justify-between items-start mb-6">
+      <div className="flex flex-wrap justify-between items-start gap-4 mb-6">
         <div>
+          <Link
+            href={`/search/${jobId}`}
+            className="mb-2 inline-flex items-center gap-1.5 text-xs font-semibold text-blue-700 hover:text-blue-800"
+          >
+            <ArrowLeft size={13} /> Back to scan progress
+          </Link>
           <h1 className="text-2xl font-bold text-gray-900">Search Results</h1>
           <p className="text-gray-500 mt-1">Found {job?.accepted_count || 0} qualified leads for your search</p>
         </div>
@@ -163,7 +171,9 @@ function DashboardContent() {
 export default function ResultsDashboard() {
   return (
     <Suspense fallback={<div className="p-8 text-center text-gray-500">Loading dashboard...</div>}>
-      <DashboardContent />
+      <AuthGuard>
+        <DashboardContent />
+      </AuthGuard>
     </Suspense>
   );
 }

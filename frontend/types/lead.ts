@@ -35,10 +35,13 @@ export type JobStatus = "QUEUED" | "RUNNING" | "COMPLETED" | "PARTIAL" | "FAILED
 
 export interface SearchJob {
   id: string;
+  country?: string | null;
+  niche?: string | null;
   status: JobStatus;
   lead_count: number;
   accepted_count: number;
   candidates_seen?: number;
+  inspected_count?: number;
   inspected?: number; // <-- Added this line to fix the error
   shortfall?: Record<string, number> | null;
   shortfall_message?: string | null;

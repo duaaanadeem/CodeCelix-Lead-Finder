@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { KeyRound, Loader2, LogOut, Shield, User } from "lucide-react";
+import { History, KeyRound, Loader2, LogOut, Search, Shield, User } from "lucide-react";
 import { fetchCurrentUser, logoutSession } from "@/lib/api/auth";
 import type { AuthUser } from "@/lib/api/auth";
 
@@ -83,11 +83,37 @@ export default function AuthGuard({ children }: AuthGuardProps) {
 
           <div className="flex shrink-0 items-center gap-2">
             <Link
+              href="/"
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                pathname === "/"
+                  ? "border-blue-400/40 bg-blue-500/20 text-white"
+                  : "border-white/10 bg-white/5 text-slate-200 hover:bg-white/10"
+              }`}
+            >
+              <Search size={13} className="text-blue-300" />
+              <span className="hidden sm:inline">New search</span>
+            </Link>
+            <Link
+              href="/jobs"
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                pathname.startsWith("/jobs")
+                  ? "border-blue-400/40 bg-blue-500/20 text-white"
+                  : "border-white/10 bg-white/5 text-slate-200 hover:bg-white/10"
+              }`}
+            >
+              <History size={13} className="text-cyan-300" />
+              Scan history
+            </Link>
+            <Link
               href="/account"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:bg-white/10"
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                pathname.startsWith("/account")
+                  ? "border-blue-400/40 bg-blue-500/20 text-white"
+                  : "border-white/10 bg-white/5 text-slate-200 hover:bg-white/10"
+              }`}
             >
               <KeyRound size={13} className="text-cyan-300" />
-              Account
+              <span className="hidden sm:inline">Account</span>
             </Link>
             <button
               type="button"
