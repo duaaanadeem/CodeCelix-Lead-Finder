@@ -20,7 +20,7 @@ export default function AuthShell({
   footer,
 }: AuthShellProps) {
   return (
-    <div className="min-h-screen bg-slate-50">
+    <div className="flex-1 bg-slate-50">
       <div className="relative overflow-hidden bg-slate-950">
         <div className="pointer-events-none absolute inset-0">
           <div className="absolute -left-24 top-0 h-80 w-80 rounded-full bg-blue-500/25 blur-3xl" />

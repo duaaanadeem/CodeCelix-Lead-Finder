@@ -30,7 +30,8 @@ export default function AuthGuard({ children }: AuthGuardProps) {
       })
       .catch(() => {
         if (!active) return;
-        const nextUrl = pathname || "/";
+        const search = typeof window !== "undefined" ? window.location.search : "";
+        const nextUrl = `${pathname || "/"}${search}`;
         router.replace(`/login?next=${encodeURIComponent(nextUrl)}`);
       })
       .finally(() => {
@@ -53,7 +54,7 @@ export default function AuthGuard({ children }: AuthGuardProps) {
 
   if (checking || !user) {
     return (
-      <div className="flex min-h-screen flex-col bg-slate-50">
+      <div className="flex flex-1 flex-col bg-slate-50">
         <div className="h-12 bg-slate-950" />
         <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-slate-500">
           <Loader2 size={24} className="animate-spin text-blue-600" />

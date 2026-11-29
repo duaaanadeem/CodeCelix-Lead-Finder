@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AlertCircle, ArrowRight, Eye, EyeOff, Loader2, Lock, Mail, User } from "lucide-react";
 import AuthShell from "@/components/auth/AuthShell";
+import GuestGuard from "@/components/auth/GuestGuard";
 import { getApiErrorMessage, loginWithPassword, registerAccount } from "@/lib/api/auth";
 
 export default function RegisterPage() {
@@ -49,19 +50,20 @@ export default function RegisterPage() {
   };
 
   return (
-    <AuthShell
-      eyebrow="New workspace user"
-      title="Create your account"
-      description="Register to start discovering verified business WhatsApp leads."
-      footer={
-        <>
-          Already have an account?{" "}
-          <Link href="/login" className="font-semibold text-blue-600 hover:text-blue-700 hover:underline">
-            Sign in
-          </Link>
-        </>
-      }
-    >
+    <GuestGuard>
+      <AuthShell
+        eyebrow="New workspace user"
+        title="Create your account"
+        description="Register to start discovering verified business WhatsApp leads."
+        footer={
+          <>
+            Already have an account?{" "}
+            <Link href="/login" className="font-semibold text-blue-600 hover:text-blue-700 hover:underline">
+              Sign in
+            </Link>
+          </>
+        }
+      >
       {error && (
         <div className="mb-5 flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-3 text-sm text-red-700">
           <AlertCircle size={18} className="mt-0.5 shrink-0 text-red-600" />
@@ -177,5 +179,6 @@ export default function RegisterPage() {
         </button>
       </form>
     </AuthShell>
+    </GuestGuard>
   );
 }

@@ -356,7 +356,7 @@ export default function JobProgressView({ jobId }: Props) {
     status === "RUNNING" && discoveryDone && inQueue > 0 && inspecting === 0 && inspected === 0;
 
   return (
-    <div className="min-h-screen bg-slate-50">
+    <div className="flex-1 bg-slate-50">
       <div className="relative overflow-hidden bg-slate-950">
         <div className="pointer-events-none absolute inset-0">
           <div className="absolute -left-24 top-0 h-72 w-72 rounded-full bg-blue-500/20 blur-3xl" />
@@ -413,7 +413,7 @@ export default function JobProgressView({ jobId }: Props) {
         </div>
       </div>
 
-      <main className="relative z-10 mx-auto -mt-12 max-w-6xl px-4 pb-16 sm:px-6">
+      <main className="relative z-10 mx-auto -mt-12 max-w-6xl px-4 pb-10 sm:px-6">
         <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
           <section className="space-y-5">
             <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xl shadow-slate-900/5">

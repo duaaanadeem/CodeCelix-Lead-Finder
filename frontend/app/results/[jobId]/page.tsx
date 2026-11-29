@@ -66,7 +66,7 @@ function DashboardContent() {
 
   if (loading) {
     return (
-      <div className="min-h-screen w-full bg-slate-50 p-8 text-center text-slate-500">
+      <div className="flex-1 w-full bg-slate-50 p-8 text-center text-slate-500">
         Loading…
       </div>
     );
@@ -77,7 +77,7 @@ function DashboardContent() {
   const progressPercent = job && job.lead_count > 0 ? Math.round((job.accepted_count / job.lead_count) * 100) : 0;
 
   return (
-    <div className="min-h-screen w-full bg-slate-50 text-slate-900">
+    <div className="flex-1 w-full bg-slate-50 text-slate-900">
       <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
         <div className="flex flex-wrap justify-between items-start gap-4 mb-6">
         <div>

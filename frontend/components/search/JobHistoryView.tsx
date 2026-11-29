@@ -225,7 +225,7 @@ export default function JobHistoryView() {
   ];
 
   return (
-    <div className="min-h-screen bg-slate-50">
+    <div className="flex-1 bg-slate-50">
       <div className="relative overflow-hidden bg-slate-950">
         <div className="pointer-events-none absolute inset-0">
           <div className="absolute -left-24 top-0 h-72 w-72 rounded-full bg-blue-500/20 blur-3xl" />
@@ -271,7 +271,7 @@ export default function JobHistoryView() {
         </div>
       </div>
 
-      <main className="relative z-10 mx-auto -mt-12 max-w-6xl space-y-6 px-4 pb-16 sm:px-6">
+      <main className="relative z-10 mx-auto -mt-12 max-w-6xl space-y-6 px-4 pb-10 sm:px-6">
         <section className="grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4">
           <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xl shadow-slate-900/5">
             <div className="flex items-center gap-2 text-xs font-medium text-slate-500">

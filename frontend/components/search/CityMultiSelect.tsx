@@ -195,7 +195,7 @@ export default function CityMultiSelect({
         </div>
       )}
 
-      <div className="mt-3 max-h-80 overflow-y-auto rounded-xl border border-slate-200 bg-white">
+      <div className="mt-3 max-h-80 overflow-y-auto overscroll-contain rounded-xl border border-slate-200 bg-white">
         {loading ? (
           <div className="flex items-center justify-center gap-2 py-12 text-sm text-slate-500">
             <Loader2 size={16} className="animate-spin" /> Loading cities...
@@ -229,22 +229,20 @@ export default function CityMultiSelect({
                     const key = String(city.id);
                     const checked = Boolean(selected[key]);
                     return (
-                      <label
+                      <button
                         key={key}
-                        className={`flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm transition-colors ${
+                        type="button"
+                        role="checkbox"
+                        aria-checked={checked}
+                        onClick={() => onToggle(city)}
+                        className={`flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40 ${
                           checked
                             ? "bg-blue-50 text-blue-900"
                             : "text-slate-700 hover:bg-slate-50"
                         }`}
                       >
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() => onToggle(city)}
-                          className="peer sr-only"
-                        />
                         <span
-                          className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-blue-500/40 ${
+                          className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors ${
                             checked
                               ? "border-blue-600 bg-blue-600 text-white"
                               : "border-slate-300 bg-white"
@@ -262,7 +260,7 @@ export default function CityMultiSelect({
                             Selected
                           </span>
                         )}
-                      </label>
+                      </button>
                     );
                   })}
                 </div>

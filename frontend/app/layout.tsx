@@ -23,7 +23,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       lang="en"
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
-      <body className="min-h-full flex flex-col bg-slate-50 text-slate-900">
+      <body className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
         <div
           aria-hidden="true"
           className="edge-shadow-left pointer-events-none fixed inset-y-0 left-0 z-20 hidden md:block md:w-8 lg:w-10 xl:w-12"
