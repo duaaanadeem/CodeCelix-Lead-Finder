@@ -2,6 +2,9 @@
 
 from collections.abc import Iterable
 
+from app.modules.inspection.schemas import VendorMatch
+
+from .vendor_signatures import match_vendor_signatures
 
 AUTOMATION_MARKERS = (
     "whatsapp chatbot",
@@ -10,8 +13,17 @@ AUTOMATION_MARKERS = (
     "wati.io",
     "respond.io",
     "interakt",
+    "aisensy",
     "twilio",
     "360dialog",
+    "manychat",
+    "chatfuel",
+    "sleekflow",
+    "zoko",
+    "trengo",
+    "gupshup",
+    "landbot",
+    "kommunicate",
 )
 
 
@@ -19,8 +31,18 @@ def classify_whatsapp_type(
     page_text: str,
     script_sources: Iterable[str] = (),
     automation_vendor: str | None = None,
+    vendor_matches: Iterable[VendorMatch] = (),
 ) -> dict[str, object]:
-    haystack = f"{page_text} {' '.join(script_sources)}".lower()
+    sources = list(script_sources)
+    haystack = f"{page_text} {' '.join(sources)}".lower()
+    matched_vendors = match_vendor_signatures(
+        page_text,
+        sources,
+        vendor_matches,
+        chatbot=False,
+    )
+    if matched_vendors and automation_vendor is None:
+        automation_vendor = matched_vendors[0].vendor
     if automation_vendor or any(marker in haystack for marker in AUTOMATION_MARKERS):
         return {
             "wa_type": "AUTOMATED",

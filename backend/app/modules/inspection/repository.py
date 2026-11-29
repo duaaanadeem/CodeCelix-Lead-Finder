@@ -7,7 +7,6 @@ from app.core.db import get_db_pool
 from .schemas import InspectionResult, VendorMatch
 
 
-
 async def insert_inspection(result: InspectionResult, job_id: str) -> str:
     values = result.model_dump()
 
@@ -42,21 +41,33 @@ async def insert_inspection(result: InspectionResult, job_id: str) -> str:
                 result.signals.model_dump_json(), values["evidence_uri"],
                 values["html_snapshot_uri"], values["duration_ms"],
             )
-
             await link_inspection(
-                connection, job_id, values["business_id"], row["id"]
+                connection,
+                job_id,
+                values["business_id"],
+                row["id"],
+                values["status"],
             )
-
     return row["id"]
 
 
 async def link_inspection(
-    connection, job_id: str, business_id: str, inspection_id: str
+    connection,
+    job_id: str,
+    business_id: str,
+    inspection_id: str,
+    inspection_status: str,
 ) -> None:
+    candidate_status = (
+        "FAILED" if inspection_status in {"ERROR", "TIMEOUT"} else "INSPECTED"
+    )
+    last_error = (
+        inspection_status if candidate_status == "FAILED" else None
+    )
     row = await connection.fetchval(
         """
         UPDATE job_candidates
-        SET inspection_id = $3
+        SET inspection_id = $3, status = $4, last_error = $5
         WHERE job_id = $1
           AND business_id = $2
           AND (inspection_id IS NULL OR inspection_id = $3::uuid)
@@ -65,8 +76,9 @@ async def link_inspection(
         job_id,
         business_id,
         inspection_id,
+        candidate_status,
+        last_error,
     )
-
     if row is None:
         raise ValueError(
             f"Could not link inspection {inspection_id} "
@@ -75,12 +87,16 @@ async def link_inspection(
 
 
 async def link_existing_inspection(
-    job_id: str, business_id: str, inspection_id: str
+    job_id: str, business_id: str, inspection_id: str, inspection_status: str
 ) -> None:
     async with get_db_pool().acquire() as connection:
         async with connection.transaction():
             await link_inspection(
-                connection, job_id, business_id, inspection_id
+                connection,
+                job_id,
+                business_id,
+                inspection_id,
+                inspection_status,
             )
 
 
@@ -108,7 +124,8 @@ async def load_chatbot_signatures() -> list[VendorMatch]:
     async with get_db_pool().acquire() as connection:
         rows = await connection.fetch(
             """
-            SELECT v.name, v.default_kind, s.match_type, s.pattern
+            SELECT v.name, v.default_kind, v.is_website_chatbot,
+                   v.is_whatsapp_automation, s.match_type, s.pattern
             FROM chatbot_vendors v
             JOIN chatbot_signatures s ON s.vendor_id = v.id
             WHERE v.enabled AND s.enabled
@@ -119,7 +136,12 @@ async def load_chatbot_signatures() -> list[VendorMatch]:
     for row in rows:
         match = matches.setdefault(
             row["name"],
-            VendorMatch(vendor=row["name"], kind=row["default_kind"]),
+            VendorMatch(
+                vendor=row["name"],
+                kind=row["default_kind"],
+                is_website_chatbot=row["is_website_chatbot"],
+                is_whatsapp_automation=row["is_whatsapp_automation"],
+            ),
         )
         match.matched_signatures.append(f"{row['match_type']}:{row['pattern']}")
     return list(matches.values())
