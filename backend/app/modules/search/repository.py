@@ -123,13 +123,31 @@ async def get_search_job(
     job_id: UUID,
     user_id: UUID,
 ) -> asyncpg.Record | None:
-    """Get a job belonging to a specific user."""
+    """Get a job belonging to a specific user with candidate queue counts."""
 
     return await conn.fetchrow(
         """
-        SELECT *
-        FROM search_jobs
-        WHERE id = $1 AND user_id = $2
+        SELECT
+            sj.*,
+            COALESCE(jc.queued_count, 0)::int AS queued_count,
+            COALESCE(jc.inspecting_count, 0)::int AS inspecting_count,
+            COALESCE(jc.inspected_count, 0)::int AS inspected_count,
+            COALESCE(jc.rejected_count, 0)::int AS rejected_count,
+            COALESCE(jc.failed_count, 0)::int AS failed_count
+        FROM search_jobs sj
+        LEFT JOIN (
+            SELECT
+                job_id,
+                COUNT(*) FILTER (WHERE status IN ('DISCOVERED', 'QUEUED')) AS queued_count,
+                COUNT(*) FILTER (WHERE status = 'INSPECTING') AS inspecting_count,
+                COUNT(*) FILTER (WHERE status IN ('INSPECTED', 'ACCEPTED', 'REJECTED', 'FAILED')) AS inspected_count,
+                COUNT(*) FILTER (WHERE status = 'REJECTED') AS rejected_count,
+                COUNT(*) FILTER (WHERE status = 'FAILED') AS failed_count
+            FROM job_candidates
+            WHERE job_id = $1
+            GROUP BY job_id
+        ) jc ON jc.job_id = sj.id
+        WHERE sj.id = $1 AND sj.user_id = $2
         """,
         job_id,
         user_id,
@@ -161,14 +179,31 @@ async def get_user_search_history(
     limit: int = 20,
     offset: int = 0,
 ) -> list[asyncpg.Record]:
-    """Get paginated search history for a user."""
+    """Get paginated search history for a user with candidate queue counts."""
 
     return await conn.fetch(
         """
-        SELECT *
-        FROM search_jobs
-        WHERE user_id = $1
-        ORDER BY created_at DESC
+        SELECT
+            sj.*,
+            COALESCE(jc.queued_count, 0)::int AS queued_count,
+            COALESCE(jc.inspecting_count, 0)::int AS inspecting_count,
+            COALESCE(jc.inspected_count, 0)::int AS inspected_count,
+            COALESCE(jc.rejected_count, 0)::int AS rejected_count,
+            COALESCE(jc.failed_count, 0)::int AS failed_count
+        FROM search_jobs sj
+        LEFT JOIN (
+            SELECT
+                job_id,
+                COUNT(*) FILTER (WHERE status IN ('DISCOVERED', 'QUEUED')) AS queued_count,
+                COUNT(*) FILTER (WHERE status = 'INSPECTING') AS inspecting_count,
+                COUNT(*) FILTER (WHERE status IN ('INSPECTED', 'ACCEPTED', 'REJECTED', 'FAILED')) AS inspected_count,
+                COUNT(*) FILTER (WHERE status = 'REJECTED') AS rejected_count,
+                COUNT(*) FILTER (WHERE status = 'FAILED') AS failed_count
+            FROM job_candidates
+            GROUP BY job_id
+        ) jc ON jc.job_id = sj.id
+        WHERE sj.user_id = $1
+        ORDER BY sj.created_at DESC
         LIMIT $2 OFFSET $3
         """,
         user_id,
@@ -182,12 +217,16 @@ async def request_job_cancellation(
     job_id: UUID,
     user_id: UUID,
 ) -> asyncpg.Record | None:
-    """Request cancellation of a queued or running job."""
+    """Immediately cancel a queued or running search job."""
 
     return await conn.fetchrow(
         """
         UPDATE search_jobs
-        SET cancel_requested = TRUE
+        SET status = 'CANCELLED',
+            stop_reason = 'CANCELLED',
+            cancel_requested = TRUE,
+            finished_at = NOW(),
+            updated_at = NOW()
         WHERE id = $1
           AND user_id = $2
           AND status IN ('QUEUED', 'RUNNING')
@@ -195,6 +234,153 @@ async def request_job_cancellation(
         """,
         job_id,
         user_id,
+    )
+
+
+async def resume_search_job(
+    conn: asyncpg.Connection,
+    job_id: UUID,
+    user_id: UUID,
+    next_status: str,
+) -> asyncpg.Record | None:
+    """Reactivate a stopped (CANCELLED or FAILED) search job."""
+
+    return await conn.fetchrow(
+        """
+        UPDATE search_jobs
+        SET status = $3,
+            stop_reason = NULL,
+            error_message = NULL,
+            cancel_requested = FALSE,
+            finished_at = NULL,
+            worker_heartbeat_at = NOW(),
+            updated_at = NOW()
+        WHERE id = $1
+          AND user_id = $2
+          AND status IN ('CANCELLED', 'FAILED')
+        RETURNING *
+        """,
+        job_id,
+        user_id,
+        next_status,
+    )
+
+
+async def get_resumable_candidates(
+    conn: asyncpg.Connection,
+    job_id: UUID,
+) -> list[asyncpg.Record]:
+    """Re-queue uncompleted or failed candidates and return business handoff info."""
+
+    return await conn.fetch(
+        """
+        WITH reset_candidates AS (
+            UPDATE job_candidates
+            SET status = 'QUEUED',
+                inspection_id = NULL,
+                last_error = NULL,
+                reject_reason = NULL,
+                updated_at = NOW()
+            WHERE job_id = $1
+              AND status IN ('DISCOVERED', 'QUEUED', 'INSPECTING', 'FAILED')
+            RETURNING business_id
+        )
+        SELECT
+            b.id AS business_id,
+            b.name,
+            b.website_url,
+            b.phone_e164,
+            b.country,
+            b.city,
+            b.niche,
+            b.source
+        FROM reset_candidates rc
+        JOIN businesses b ON b.id = rc.business_id
+        """,
+        job_id,
+    )
+
+
+async def delete_search_job(
+    conn: asyncpg.Connection,
+    job_id: UUID,
+    user_id: UUID,
+) -> bool:
+    """Delete a stopped search job belonging to the user."""
+
+    deleted_id = await conn.fetchval(
+        """
+        DELETE FROM search_jobs
+        WHERE id = $1
+          AND user_id = $2
+          AND status IN ('CANCELLED', 'COMPLETED', 'PARTIAL', 'FAILED')
+        RETURNING id
+        """,
+        job_id,
+        user_id,
+    )
+    return deleted_id is not None
+
+
+async def get_job_activity_candidates(
+    conn: asyncpg.Connection,
+    job_id: UUID,
+    limit: int = 50,
+) -> list[asyncpg.Record]:
+    """Return latest per-business inspection activity for a job."""
+
+    return await conn.fetch(
+        """
+        SELECT
+            jc.business_id,
+            b.name,
+            b.website_url,
+            jc.status,
+            jc.attempts,
+            jc.reject_reason,
+            jc.last_error,
+            i.wa_status,
+            i.wa_type,
+            i.chatbot_value,
+            jc.updated_at
+        FROM job_candidates jc
+        JOIN businesses b ON b.id = jc.business_id
+        LEFT JOIN inspections i ON i.id = jc.inspection_id
+        WHERE jc.job_id = $1
+        ORDER BY
+            CASE jc.status
+                WHEN 'INSPECTING' THEN 0
+                WHEN 'ACCEPTED' THEN 1
+                WHEN 'FAILED' THEN 2
+                WHEN 'REJECTED' THEN 3
+                WHEN 'INSPECTED' THEN 4
+                ELSE 5
+            END,
+            jc.updated_at DESC
+        LIMIT $2
+        """,
+        job_id,
+        limit,
+    )
+
+
+async def get_recent_job_events(
+    conn: asyncpg.Connection,
+    job_id: UUID,
+    limit: int = 25,
+) -> list[asyncpg.Record]:
+    """Return recent job events in reverse chronological order."""
+
+    return await conn.fetch(
+        """
+        SELECT id, type, payload, created_at
+        FROM job_events
+        WHERE job_id = $1
+        ORDER BY id DESC
+        LIMIT $2
+        """,
+        job_id,
+        limit,
     )
 
 

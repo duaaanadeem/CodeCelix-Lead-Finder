@@ -4,6 +4,7 @@ import type {
   CreateSearchJobRequest,
   CreateSearchJobResult,
   Estimate,
+  JobActivity,
   Market,
   SearchJob,
 } from "@/types/search";
@@ -120,23 +121,56 @@ function normalizeStatus(value: unknown): JobStatus {
   return JOB_STATUSES.has(status) ? status : "QUEUED";
 }
 
+function normalizeShortfall(value: unknown): Record<string, number> | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  const record = value as Record<string, unknown>;
+  const source =
+    typeof record.breakdown === "object" &&
+    record.breakdown !== null &&
+    !Array.isArray(record.breakdown)
+      ? (record.breakdown as Record<string, unknown>)
+      : record;
+
+  const entries: Record<string, number> = {};
+  for (const [key, raw] of Object.entries(source)) {
+    const count = asNumber(raw);
+    if (count !== undefined) entries[key] = count;
+  }
+  return Object.keys(entries).length > 0 ? entries : null;
+}
+
 export function normalizeJob(payload: unknown, fallbackId: string): SearchJob {
   const root = asRecord(payload);
   const record = asRecord(root.job ?? root.data ?? payload);
 
   return {
     id: asString(record.id) ?? asString(record.job_id) ?? fallbackId,
+    country: asString(record.country) ?? null,
+    niche: asString(record.niche) ?? null,
     status: normalizeStatus(record.status),
+    stop_reason: asString(record.stop_reason) ?? null,
     lead_count: asNumber(record.lead_count) ?? asNumber(record.requested_count) ?? 0,
     accepted_count: asNumber(record.accepted_count) ?? 0,
     candidates_seen: asNumber(record.candidates_seen) ?? asNumber(record.candidates),
+    queued_count: asNumber(record.queued_count),
+    inspecting_count: asNumber(record.inspecting_count),
     inspected_count: asNumber(record.inspected_count) ?? asNumber(record.inspected),
-    shortfall: (record.shortfall as Record<string, number> | null | undefined) ?? null,
+    rejected_count: asNumber(record.rejected_count),
+    failed_count: asNumber(record.failed_count),
+    discovery_status: asString(record.discovery_status) ?? null,
+    discovery_queries_done: asNumber(record.discovery_queries_done),
+    discovery_queries_total: asNumber(record.discovery_queries_total),
+    current_city: asString(record.current_city) ?? null,
+    shortfall: normalizeShortfall(record.shortfall),
     shortfall_message:
-      asString(record.shortfall_message) ?? asString(record.message) ?? null,
+      asString(record.shortfall_message) ??
+      asString(asRecord(record.shortfall).message) ??
+      asString(record.message) ??
+      null,
     error_message: asString(record.error_message) ?? null,
     estimate: normalizeEstimate(record.estimate),
     created_at: asString(record.created_at),
+    started_at: asString(record.started_at) ?? null,
     finished_at: asString(record.finished_at) ?? null,
   };
 }
@@ -178,10 +212,13 @@ export function applyJobEvent(
   if (leadCount !== undefined) next.lead_count = leadCount;
 
   if (record.shortfall !== undefined) {
-    next.shortfall = (record.shortfall as Record<string, number> | null) ?? null;
+    next.shortfall = normalizeShortfall(record.shortfall);
   }
 
-  const shortfallMessage = asString(record.shortfall_message) ?? asString(record.message);
+  const shortfallMessage =
+    asString(record.shortfall_message) ??
+    asString(asRecord(record.shortfall).message) ??
+    asString(record.message);
   if (shortfallMessage) next.shortfall_message = shortfallMessage;
   if (asString(record.error_message)) next.error_message = asString(record.error_message);
 
@@ -231,10 +268,46 @@ export async function getSearchJob(jobId: string): Promise<SearchJob> {
   return normalizeJob(payload, jobId);
 }
 
-export async function cancelSearchJob(jobId: string): Promise<{ id: string; status: JobStatus }> {
+export async function getSearchJobs(limit = 50, offset = 0): Promise<SearchJob[]> {
+  const payload = await apiGet(`/search-jobs?limit=${limit}&offset=${offset}`);
+  const root = asRecord(payload);
+  const list = Array.isArray(payload) ? payload : root.items ?? root.jobs ?? [];
+  if (!Array.isArray(list)) return [];
+  return list.map((item, idx) => normalizeJob(item, `job-${idx}`));
+}
+
+export async function cancelSearchJob(jobId: string): Promise<SearchJob> {
   const payload = await apiPost(`/search-jobs/${jobId}/cancel`);
-  const record = asRecord(payload);
-  return { id: asString(record.id) ?? jobId, status: normalizeStatus(record.status ?? "CANCELLED") };
+  return normalizeJob(payload, jobId);
+}
+
+export async function resumeSearchJob(jobId: string): Promise<SearchJob> {
+  const payload = await apiPost(`/search-jobs/${jobId}/resume`);
+  return normalizeJob(payload, jobId);
+}
+
+export async function deleteSearchJob(jobId: string): Promise<void> {
+  await api.delete(`/search-jobs/${jobId}`);
+}
+
+export async function getSearchJobActivity(
+  jobId: string,
+  limit = 50,
+): Promise<JobActivity> {
+  const payload = await apiGet(`/search-jobs/${jobId}/activity?limit=${limit}`);
+  const root = asRecord(payload);
+  return {
+    job_id: asString(root.job_id) ?? jobId,
+    status: normalizeStatus(root.status),
+    inspector_online: Boolean(root.inspector_online),
+    inspection_queue_depth: asNumber(root.inspection_queue_depth) ?? 0,
+    recent_events: Array.isArray(root.recent_events)
+      ? (root.recent_events as JobActivity["recent_events"])
+      : [],
+    candidates: Array.isArray(root.candidates)
+      ? (root.candidates as JobActivity["candidates"])
+      : [],
+  };
 }
 
 interface JobEventHandlers {

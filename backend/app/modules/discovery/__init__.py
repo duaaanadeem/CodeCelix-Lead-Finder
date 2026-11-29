@@ -37,6 +37,11 @@ _EXPORTS: dict[str, tuple[str, str]] = {
     "GooglePlacesProvider": (".providers.google_places", "GooglePlacesProvider"),
     "GooglePlaceRaw": (".providers.google_places", "GooglePlaceRaw"),
     "GoogleTextSearchRaw": (".providers.google_places", "GoogleTextSearchRaw"),
+    # OpenStreetMap Overpass
+    "OverpassConfig": (".providers.overpass", "OverpassConfig"),
+    "OverpassProvider": (".providers.overpass", "OverpassProvider"),
+    "OverpassElementRaw": (".providers.overpass", "OverpassElementRaw"),
+    "OverpassResponseRaw": (".providers.overpass", "OverpassResponseRaw"),
     # Registry
     "ProviderRegistry": (".providers.registry", "ProviderRegistry"),
     "ProviderRegistration": (".providers.registry", "ProviderRegistration"),
@@ -96,6 +101,7 @@ _EXPORTS: dict[str, tuple[str, str]] = {
     "assess_candidates": (".service", "assess_candidates"),
     "build_default_registry": (".service", "build_default_registry"),
     "build_google_places_registry": (".service", "build_google_places_registry"),
+    "build_overpass_registry": (".service", "build_overpass_registry"),
     "discover": (".service", "discover"),
     "run_discovery": (".service", "run_discovery"),
     "run_discovery_for_job": (".service", "run_discovery_for_job"),

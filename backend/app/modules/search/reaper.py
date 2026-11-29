@@ -32,10 +32,12 @@ async def reap_stale_jobs(
                 UPDATE search_jobs
                 SET status = 'FAILED',
                     stop_reason = 'ERROR',
+                    error_message = 'The worker stopped sending heartbeats.',
                     finished_at = NOW(),
                     worker_heartbeat_at = NOW(),
                     updated_at = NOW()
                 WHERE status = 'RUNNING'
+                  AND COALESCE(discovery_state->>'status', '') <> 'COMPLETED'
                   AND (
                       worker_heartbeat_at IS NULL
                       OR worker_heartbeat_at <

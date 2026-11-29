@@ -76,9 +76,17 @@ async def fetch_page(url: str) -> HttpInspectionPage:
                             body.extend(chunk[:remaining])
                             if len(chunk) > remaining:
                                 break
+                    response_headers = httpx.Headers(
+                        [
+                            (key, value)
+                            for key, value in streamed.headers.multi_items()
+                            if key.lower()
+                            not in {"content-encoding", "content-length", "transfer-encoding"}
+                        ]
+                    )
                     response = httpx.Response(
                         status_code=streamed.status_code,
-                        headers=streamed.headers,
+                        headers=response_headers,
                         content=bytes(body),
                         request=streamed.request,
                         extensions=streamed.extensions,

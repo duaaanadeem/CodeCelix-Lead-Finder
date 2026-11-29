@@ -147,7 +147,26 @@ async def evaluate_inspection(
             business_id,
         )
 
-        if inspection is None or inspection["status"] != "OK":
+        if inspection is None:
+            return await _reject_candidate(
+                conn,
+                job_id,
+                business_id,
+                inspection_id,
+                "INSPECTION_FAILED",
+                failed=True,
+            )
+
+        if inspection["status"] == "NO_WEBSITE":
+            return await _reject_candidate(
+                conn,
+                job_id,
+                business_id,
+                inspection_id,
+                "NO_WEBSITE",
+            )
+
+        if inspection["status"] != "OK":
             return await _reject_candidate(
                 conn,
                 job_id,

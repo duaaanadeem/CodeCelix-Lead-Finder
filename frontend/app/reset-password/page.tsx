@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { AlertCircle, ArrowRight, Eye, EyeOff, KeyRound, Loader2, Lock } from "lucide-react";
 import AuthShell from "@/components/auth/AuthShell";
+import GuestGuard from "@/components/auth/GuestGuard";
 import { getApiErrorMessage, resetPasswordWithToken } from "@/lib/api/auth";
 
 function ResetPasswordForm() {
@@ -47,19 +48,20 @@ function ResetPasswordForm() {
   };
 
   return (
-    <AuthShell
-      eyebrow="Choose new password"
-      title="Complete password reset"
-      description="All active sessions will be signed out once your new password is saved."
-      footer={
-        <>
-          Need another token?{" "}
-          <Link href="/forgot-password" className="font-semibold text-blue-600 hover:text-blue-700 hover:underline">
-            Request reset
-          </Link>
-        </>
-      }
-    >
+    <GuestGuard>
+      <AuthShell
+        eyebrow="Choose new password"
+        title="Complete password reset"
+        description="All active sessions will be signed out once your new password is saved."
+        footer={
+          <>
+            Need another token?{" "}
+            <Link href="/forgot-password" className="font-semibold text-blue-600 hover:text-blue-700 hover:underline">
+              Request reset
+            </Link>
+          </>
+        }
+      >
       {error && (
         <div className="mb-5 flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-3 text-sm text-red-700">
           <AlertCircle size={18} className="mt-0.5 shrink-0 text-red-600" />
@@ -156,6 +158,7 @@ function ResetPasswordForm() {
         </button>
       </form>
     </AuthShell>
+    </GuestGuard>
   );
 }
 
@@ -163,7 +166,7 @@ export default function ResetPasswordPage() {
   return (
     <Suspense
       fallback={
-        <div className="flex min-h-screen items-center justify-center bg-slate-50 text-sm text-slate-500">
+        <div className="flex flex-1 items-center justify-center bg-slate-50 text-sm text-slate-500">
           Loading reset form...
         </div>
       }

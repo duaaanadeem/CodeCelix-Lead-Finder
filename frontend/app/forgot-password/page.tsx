@@ -5,6 +5,7 @@ import type { FormEvent } from "react";
 import Link from "next/link";
 import { AlertCircle, ArrowRight, CheckCircle2, KeyRound, Loader2, Mail } from "lucide-react";
 import AuthShell from "@/components/auth/AuthShell";
+import GuestGuard from "@/components/auth/GuestGuard";
 import { getApiErrorMessage, requestPasswordReset } from "@/lib/api/auth";
 
 export default function ForgotPasswordPage() {
@@ -31,19 +32,20 @@ export default function ForgotPasswordPage() {
   };
 
   return (
-    <AuthShell
-      eyebrow="Account recovery"
-      title="Reset your password"
-      description="Enter your account email to generate a password reset token."
-      footer={
-        <>
-          Remembered your password?{" "}
-          <Link href="/login" className="font-semibold text-blue-600 hover:text-blue-700 hover:underline">
-            Back to sign in
-          </Link>
-        </>
-      }
-    >
+    <GuestGuard>
+      <AuthShell
+        eyebrow="Account recovery"
+        title="Reset your password"
+        description="Enter your account email to generate a password reset token."
+        footer={
+          <>
+            Remembered your password?{" "}
+            <Link href="/login" className="font-semibold text-blue-600 hover:text-blue-700 hover:underline">
+              Back to sign in
+            </Link>
+          </>
+        }
+      >
       {error && (
         <div className="mb-5 flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-3 text-sm text-red-700">
           <AlertCircle size={18} className="mt-0.5 shrink-0 text-red-600" />
@@ -115,5 +117,6 @@ export default function ForgotPasswordPage() {
         </button>
       </form>
     </AuthShell>
+    </GuestGuard>
   );
 }

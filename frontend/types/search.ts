@@ -49,16 +49,28 @@ export interface CreateSearchJobResult {
 
 export interface SearchJob {
   id: string;
+  country?: string | null;
+  niche?: string | null;
   status: JobStatus;
+  stop_reason?: string | null;
   lead_count: number;
   accepted_count: number;
   candidates_seen?: number;
+  queued_count?: number;
+  inspecting_count?: number;
   inspected_count?: number;
+  rejected_count?: number;
+  failed_count?: number;
+  discovery_status?: string | null;
+  discovery_queries_done?: number;
+  discovery_queries_total?: number;
+  current_city?: string | null;
   shortfall?: Record<string, number> | null;
   shortfall_message?: string | null;
   error_message?: string | null;
   estimate?: Estimate | null;
   created_at?: string;
+  started_at?: string | null;
   finished_at?: string | null;
 }
 
@@ -69,4 +81,34 @@ export interface LastSearchRecord {
   lead_count: number;
   status: JobStatus;
   created_at: string;
+}
+
+export interface ActivityCandidate {
+  business_id: string;
+  name: string;
+  website_url?: string | null;
+  status: string;
+  attempts: number;
+  reject_reason?: string | null;
+  last_error?: string | null;
+  wa_status?: string | null;
+  wa_type?: string | null;
+  chatbot_value?: string | null;
+  updated_at?: string | null;
+}
+
+export interface ActivityEvent {
+  id: number;
+  type: string;
+  payload: Record<string, unknown>;
+  created_at?: string | null;
+}
+
+export interface JobActivity {
+  job_id: string;
+  status: JobStatus;
+  inspector_online: boolean;
+  inspection_queue_depth: number;
+  recent_events: ActivityEvent[];
+  candidates: ActivityCandidate[];
 }

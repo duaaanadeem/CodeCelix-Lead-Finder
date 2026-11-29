@@ -6,10 +6,16 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { AlertCircle, ArrowRight, CheckCircle2, Eye, EyeOff, Loader2, Lock, Mail } from "lucide-react";
 import AuthShell from "@/components/auth/AuthShell";
+import GuestGuard from "@/components/auth/GuestGuard";
 import { getApiErrorMessage, loginWithPassword } from "@/lib/api/auth";
+
+const GUEST_PATHS = ["/login", "/register", "/forgot-password", "/reset-password"];
 
 function getSafeNextPath(rawNext: string | null): string {
   if (!rawNext || !rawNext.startsWith("/") || rawNext.startsWith("//")) {
+    return "/";
+  }
+  if (GUEST_PATHS.some((path) => rawNext.startsWith(path))) {
     return "/";
   }
   return rawNext;
@@ -43,19 +49,20 @@ function LoginForm() {
   };
 
   return (
-    <AuthShell
-      eyebrow="Workspace access"
-      title="Sign in to Lead Finder"
-      description="Access market filters, launch search jobs, and inspect verified WhatsApp leads."
-      footer={
-        <>
-          Need an account?{" "}
-          <Link href="/register" className="font-semibold text-blue-600 hover:text-blue-700 hover:underline">
-            Create an account
-          </Link>
-        </>
-      }
-    >
+    <GuestGuard redirectTo={nextPath}>
+      <AuthShell
+        eyebrow="Workspace access"
+        title="Sign in to Lead Finder"
+        description="Access market filters, launch search jobs, and inspect verified WhatsApp leads."
+        footer={
+          <>
+            Need an account?{" "}
+            <Link href="/register" className="font-semibold text-blue-600 hover:text-blue-700 hover:underline">
+              Create an account
+            </Link>
+          </>
+        }
+      >
       {justReset && (
         <div className="mb-5 flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-3 text-sm text-emerald-800">
           <CheckCircle2 size={18} className="mt-0.5 shrink-0 text-emerald-600" />
@@ -144,6 +151,7 @@ function LoginForm() {
         </button>
       </form>
     </AuthShell>
+    </GuestGuard>
   );
 }
 
@@ -151,7 +159,7 @@ export default function LoginPage() {
   return (
     <Suspense
       fallback={
-        <div className="flex min-h-screen items-center justify-center bg-slate-50 text-sm text-slate-500">
+        <div className="flex flex-1 items-center justify-center bg-slate-50 text-sm text-slate-500">
           Loading sign in...
         </div>
       }

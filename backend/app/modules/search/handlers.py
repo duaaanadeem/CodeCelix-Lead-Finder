@@ -7,6 +7,7 @@ OWNER: Mervat
 import asyncio
 import json
 import logging
+from time import monotonic
 from uuid import UUID
 
 from arq.connections import RedisSettings, create_pool
@@ -45,15 +46,17 @@ async def _heartbeat_loop(pool, job_id: UUID):
 
 async def _is_job_cancelled(conn, job_id: UUID) -> bool:
     """Return whether the job has been cancelled."""
-    status = await conn.fetchval(
+    row = await conn.fetchrow(
         """
-        SELECT status
+        SELECT status, cancel_requested
         FROM search_jobs
         WHERE id = $1
         """,
         job_id,
     )
-    return status == "CANCELLED"
+    if row is None:
+        return True
+    return row["status"] == "CANCELLED" or bool(row["cancel_requested"])
 
 
 async def _mark_inspection_enqueue_failed(
@@ -81,6 +84,8 @@ async def _enqueue_inspection_tasks(
     pool,
     job_id: UUID,
     inspection_handoffs: list[dict],
+    *,
+    job_id_suffix: str | None = None,
 ):
     """Send inspection tasks to the dedicated ARQ queue."""
     if not inspection_handoffs:
@@ -111,12 +116,17 @@ async def _enqueue_inspection_tasks(
     try:
         for handoff in inspection_handoffs:
             business_id = UUID(str(handoff["business_id"]))
+            arq_job_id = (
+                f"inspection:{job_id}:{business_id}:{job_id_suffix}"
+                if job_id_suffix
+                else f"inspection:{job_id}:{business_id}"
+            )
 
             try:
                 await inspection_pool.enqueue_job(
                     "on_inspection_requested",
                     handoff,
-                    _job_id=f"inspection:{job_id}:{business_id}",
+                    _job_id=arq_job_id,
                 )
             except Exception:
                 logger.exception(
@@ -194,6 +204,41 @@ async def run_search_job_handler(ctx: dict, job_id: str):
 
         city_ids = [row["city_id"] for row in city_rows]
 
+        last_progress_write = 0.0
+        last_progress_status: str | None = None
+
+        async def _report_discovery_progress(payload: dict) -> bool:
+            nonlocal last_progress_write, last_progress_status
+
+            now = monotonic()
+            current_status = payload.get("status")
+            done = payload.get("queries_executed")
+            total = payload.get("total_queries")
+            should_flush = (
+                current_status != last_progress_status
+                or (total and done == total)
+                or (now - last_progress_write) >= 1.5
+            )
+
+            async with pool.acquire() as progress_conn:
+                if await _is_job_cancelled(progress_conn, job_uuid):
+                    return False
+                if should_flush:
+                    last_progress_write = now
+                    last_progress_status = current_status
+                    await progress_conn.execute(
+                        """
+                        UPDATE search_jobs
+                        SET discovery_state = $2::jsonb,
+                            updated_at = NOW()
+                        WHERE id = $1
+                          AND status = 'RUNNING'
+                        """,
+                        job_uuid,
+                        json.dumps(payload, default=str),
+                    )
+            return True
+
         async with pool.acquire() as conn:
             report = await run_discovery_for_job(
                 conn,
@@ -203,6 +248,7 @@ async def run_search_job_handler(ctx: dict, job_id: str):
                 city_ids=city_ids or None,
                 all_cities=job["all_cities"],
                 registry=build_default_registry(),
+                on_progress=_report_discovery_progress,
             )
 
         async with pool.acquire() as conn:

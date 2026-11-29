@@ -84,7 +84,7 @@ function AccountSettings({ user }: { user: AuthUser }) {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 px-4 py-10 sm:px-6">
+    <div className="flex-1 bg-slate-50 px-4 py-10 sm:px-6">
       <div className="mx-auto max-w-2xl space-y-6">
         <div className="flex items-center justify-between">
           <div>

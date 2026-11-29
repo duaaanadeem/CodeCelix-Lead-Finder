@@ -98,6 +98,14 @@ export default function SearchForm() {
   const lastJob = useLastSearch();
 
   useEffect(() => {
+    const resetSubmitting = () => setSubmitting(false);
+    window.addEventListener("pageshow", resetSubmitting);
+    return () => {
+      window.removeEventListener("pageshow", resetSubmitting);
+    };
+  }, []);
+
+  useEffect(() => {
     let active = true;
     getMarkets()
       .then((list) => {
@@ -200,6 +208,7 @@ export default function SearchForm() {
   );
 
   const handleCountryChange = (nextCountry: string) => {
+    if (nextCountry === country) return;
     setCountry(nextCountry);
     setNiche("");
     setSelected({});
@@ -320,6 +329,7 @@ export default function SearchForm() {
       };
 
       saveLastSearch(record);
+      setSubmitting(false);
 
       router.push(`/search/${result.id}`);
     } catch (error) {
@@ -343,7 +353,7 @@ export default function SearchForm() {
     : "Build your search";
 
   return (
-    <div className="min-h-screen bg-slate-50">
+    <div className="flex-1 bg-slate-50">
       <div className="relative overflow-hidden bg-slate-950">
         <div className="pointer-events-none absolute inset-0">
           <div className="absolute -left-24 top-0 h-80 w-80 rounded-full bg-blue-500/25 blur-3xl" />
@@ -365,6 +375,13 @@ export default function SearchForm() {
           </Link>
 
           <div className="hidden items-center gap-2 sm:flex">
+            <Link
+              href="/jobs"
+              className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/5 px-3 py-1 text-[11px] font-medium text-slate-200 backdrop-blur transition-colors hover:bg-white/10"
+            >
+              <History size={12} className="text-cyan-300" />
+              Scan history
+            </Link>
             <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1 text-[11px] font-medium text-slate-300 backdrop-blur">
               WhatsApp-first prospecting
             </span>
@@ -441,6 +458,12 @@ export default function SearchForm() {
               </span>
             </div>
             <div className="flex items-center gap-2">
+              <Link
+                href="/jobs"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50"
+              >
+                All scans
+              </Link>
               <Link
                 href={lastJobHref}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-slate-800"
