@@ -4,15 +4,19 @@ WhatsApp-first B2B lead discovery and website inspection platform.
 
 ---
 
-## ⚙️ Full-Stack Configuration & Running Locally
+## ⚙️ Full-Stack Configuration, Build & Running Locally
 
 ### Prerequisites
 - **Python:** 3.12+
 - **Node.js:** 20+
-- **PostgreSQL:** 16+
+- **PostgreSQL:** 16+ (running locally on port `5432`)
 - **Redis:** 5+ (e.g. local Redis / WSL / Docker / portable `redis-server.exe` on Windows)
 
-### 1. Backend Configuration
+---
+
+### 1. Install Dependencies & Build
+
+#### Backend Setup
 ```bash
 cd backend
 pip install -e .
@@ -24,63 +28,90 @@ Copy `backend/.env.example` to `backend/.env` and update values as needed:
 - `AUTH_SECRET` & `REFRESH_SECRET` — random JWT signing secrets
 - `DISCOVERY_PROVIDERS` — `auto` (default: uses Google Places when key is set + OpenStreetMap Overpass), or `osm` / `google_places`
 - `GOOGLE_PLACES_API_KEY` — optional Google Places API (New) key; if omitted or rate-limited, OpenStreetMap Overpass (`OVERPASS_API_URL`) runs automatically without an API key or billing account
-- *(Optional Tier 2 browser inspection + screenshots)*:
+- *(Optional Tier 2 browser inspection + website screenshots)*:
   ```bash
   pip install playwright
   python -m playwright install chromium
   ```
 
-### 2. Database Setup (Migrations, Seeds & Cities)
-Run the SQL migration and seed files against your PostgreSQL database:
+#### Frontend Setup & Build
+```bash
+cd frontend
+npm install
+npm run lint
+npm run build
+```
+
+---
+
+### 2. Database Setup (One-Time)
+Create the `leadfinder` database, then run the schema migration, seed file, and GeoNames city loader:
 ```bash
 psql -U postgres -d leadfinder -f backend/db/migrations/001_init_schema.sql
 psql -U postgres -d leadfinder -f backend/db/seeds/002_seed.sql
 ```
-Then load the GeoNames city catalog into `cities` (from `backend/`):
+Load the GeoNames city catalog into `cities` (from `backend/`):
 ```bash
+cd backend
 python -m app.modules.market.geonames_loader
 ```
 
-### 3. Run All Services Locally (Separate Terminals)
+---
 
-1. **Redis** (port `6379`):
-   ```bash
-   redis-server
-   ```
+### 3. Run the Full Stack (5 Separate Terminals)
 
-2. **FastAPI Backend API** (from `backend/`):
-   ```bash
-   cd backend
-   python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --timeout-keep-alive 65
-   ```
+Keep **all 5 terminals running simultaneously** for business discovery, website inspection, lead evaluation, and the dashboard UI to work end-to-end:
 
-3. **Orchestrator Worker** (from `backend/` — runs discovery, queues inspections, evaluates leads):
-   ```bash
-   cd backend
-   python -m arq app.workers.orchestrator_worker.WorkerSettings
-   ```
+#### Terminal 1 — Redis Server (Port `6379`)
+```bash
+redis-server
+```
+*(On Windows with portable Redis, run `redis-server.exe` from your Redis folder.)*
 
-4. **Website Inspector Worker** (from `backend/` — crawls business websites for WhatsApp & chatbots):
-   ```bash
-   cd backend
-   python -m arq app.workers.inspector_worker.WorkerSettings
-   ```
+#### Terminal 2 — FastAPI Backend API (Port `8000`)
+```bash
+cd backend
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --timeout-keep-alive 65
+```
 
-5. **Frontend Web App** (from `frontend/`):
-   ```bash
-   cd frontend
-   npm install
-   npm run dev
-   ```
-   Open [http://localhost:3000](http://localhost:3000) in your browser.
+#### Terminal 3 — Orchestrator Worker
+Handles business discovery, queues candidate inspections, evaluates accepted/rejected leads, and finalizes jobs:
+```bash
+cd backend
+python -m arq app.workers.orchestrator_worker.WorkerSettings
+```
 
-### 4. Tests & Checks
-- **Backend tests:**
+#### Terminal 4 — Website Inspector Worker
+Crawls discovered business websites for published WhatsApp links/numbers and chatbot vendor signals:
+```bash
+cd backend
+python -m arq app.workers.inspector_worker.WorkerSettings
+```
+
+#### Terminal 5 — Frontend Web App (Port `3000`)
+Development mode (hot reload):
+```bash
+cd frontend
+npm run dev
+```
+Or production build & start:
+```bash
+cd frontend
+npm run build
+npm run start
+```
+Open [http://localhost:3000](http://localhost:3000) in your browser.
+
+---
+
+### 4. Verification, Tests & Build Commands
+
+- **Backend unit & module tests:**
   ```bash
   cd backend
   python -m pytest tests/ -q
   ```
-- **Frontend lint & build:**
+- **Frontend lint & production build:**
   ```bash
   cd frontend
   npm run lint
