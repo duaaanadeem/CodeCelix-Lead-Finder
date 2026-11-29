@@ -59,6 +59,7 @@ def _patch_repository(
     suppression: tuple[SuppressionEntry, ...] = (),
     existing: tuple[ExistingBusiness, ...] = (),
     insert_result: str | None = None,
+    insert_error: Exception | None = None,
     conflict: tuple[ExistingBusiness, ...] = (),
 ) -> dict:
     calls: dict = {}
@@ -74,6 +75,8 @@ def _patch_repository(
 
     async def fake_insert(conn, **kwargs):
         calls["insert"] = kwargs
+        if insert_error is not None:
+            raise insert_error
         return insert_result
 
     async def fake_conflict(conn, **kwargs):
@@ -118,26 +121,143 @@ async def test_google_existing_place_id_is_reused_without_insert(monkeypatch) ->
 
 
 @pytest.mark.asyncio
-async def test_google_new_candidate_is_blocked_without_insert(monkeypatch) -> None:
+async def test_google_new_candidate_is_persisted_with_permanent_place_id(
+    monkeypatch,
+) -> None:
+    calls = _patch_repository(monkeypatch, insert_result=_BUSINESS_NEW)
+
+    outcome = await persist_business_candidate(
+        FakeConnection(),
+        _candidate(
+            external_ref="places/abc",
+            website_url="https://acme.example",
+            phone_e164="+971501234567",
+            address="1 Main Street",
+            lat=25.1,
+            lng=55.2,
+            maps_url="https://maps.example/acme",
+        ),
+        country="AE",
+        niche="CLINICS",
+        city="Dubai",
+        city_geoname_id=292223,
+    )
+
+    assert outcome.status is BusinessPersistenceStatus.CREATED
+    assert outcome.business_id == _BUSINESS_NEW
+    assert outcome.can_inspect is True
+    assert outcome.blockers == ()
+    assert calls["find_candidate"].external_ref is None
+    assert calls["include_external_ref"] is False
+    assert calls["insert"] == {
+        "name": "Acme Clinic",
+        "source": "google_places",
+        "country": "AE",
+        "niche": "CLINICS",
+        "place_id": "places/abc",
+        "canonical_domain": "acme.example",
+        "external_ref": None,
+        "website_url": "https://acme.example",
+        "phone_e164": "+971501234567",
+        "city": "Dubai",
+        "city_geoname_id": 292223,
+        "address": "1 Main Street",
+        "lat": 25.1,
+        "lng": 55.2,
+        "maps_url": "https://maps.example/acme",
+    }
+
+
+@pytest.mark.asyncio
+async def test_google_new_candidate_with_missing_optional_fields_is_persisted(
+    monkeypatch,
+) -> None:
+    calls = _patch_repository(monkeypatch, insert_result=_BUSINESS_NEW)
+
+    outcome = await persist_business_candidate(
+        FakeConnection(),
+        _candidate(),
+        country="AE",
+        niche="CLINICS",
+    )
+
+    assert outcome.status is BusinessPersistenceStatus.CREATED
+    assert outcome.business_id == _BUSINESS_NEW
+    assert calls["insert"]["place_id"] == "places/abc"
+    assert calls["insert"]["external_ref"] is None
+    assert calls["insert"]["website_url"] is None
+    assert calls["insert"]["phone_e164"] is None
+    assert calls["insert"]["canonical_domain"] is None
+    assert calls["insert"]["city"] is None
+    assert calls["insert"]["city_geoname_id"] is None
+
+
+@pytest.mark.asyncio
+async def test_google_new_candidate_requires_approved_scope(monkeypatch) -> None:
     calls = _patch_repository(monkeypatch)
 
     outcome = await persist_business_candidate(
         FakeConnection(),
-        _candidate(website_url="https://acme.example", phone_e164="+971501234567"),
-        country="AE",
-        niche="CLINICS",
-        city="Dubai",
+        _candidate(),
+        country=None,
+        niche=None,
     )
 
     assert outcome.status is BusinessPersistenceStatus.BLOCKED
     assert outcome.business_id is None
-    assert outcome.can_inspect is False
-    assert "google_places_terms_allow_permanent_place_id_only" in outcome.blockers
-    assert (
-        "google_places_permanent_business_creation_requires_approved_non_google_source"
-        in outcome.blockers
-    )
+    assert "approved_country_niche_scope_required" in outcome.blockers
     assert "insert" not in calls
+
+
+@pytest.mark.asyncio
+async def test_google_insert_conflict_on_place_id_reuses_existing_business(
+    monkeypatch,
+) -> None:
+    calls = _patch_repository(
+        monkeypatch,
+        insert_result=None,
+        conflict=(
+            ExistingBusiness(
+                business_id=_BUSINESS_ONE,
+                place_id="places/abc",
+                source="google_places",
+            ),
+        ),
+    )
+
+    outcome = await persist_business_candidate(
+        FakeConnection(),
+        _candidate(external_ref="places/abc"),
+        country="AE",
+        niche="CLINICS",
+    )
+
+    assert outcome.status is BusinessPersistenceStatus.EXISTING
+    assert outcome.business_id == _BUSINESS_ONE
+    assert calls["insert"]["place_id"] == "places/abc"
+    assert calls["insert"]["external_ref"] is None
+    assert calls["conflict"]["place_id"] == "places/abc"
+    assert calls["conflict"]["external_ref"] is None
+
+
+@pytest.mark.asyncio
+async def test_google_insert_error_propagates_and_exits_transaction(monkeypatch) -> None:
+    _patch_repository(
+        monkeypatch,
+        insert_error=RuntimeError("database unavailable"),
+    )
+    connection = FakeConnection()
+
+    with pytest.raises(RuntimeError, match="database unavailable"):
+        await persist_business_candidate(
+            connection,
+            _candidate(),
+            country="AE",
+            niche="CLINICS",
+        )
+
+    assert connection.transaction_entered == 1
+    assert connection.transaction_exited == 1
 
 
 @pytest.mark.asyncio
@@ -431,19 +551,19 @@ async def test_unresolved_unique_conflict_is_blocked(monkeypatch) -> None:
 
 def test_google_plan_marks_external_ref_transient_and_keeps_place_id_permanent() -> None:
     plan = prepare_business_persistence(
-        _candidate(external_ref="places/abc", website_url="https://acme.example")
+        _candidate(external_ref="places/abc", website_url="https://acme.example"),
+        country="AE",
+        niche="CLINICS",
     )
 
-    assert plan.can_persist is False
+    assert plan.can_persist is True
     assert plan.place_id == "places/abc"
     assert plan.source == "google_places"
-    assert "google_places_terms_allow_permanent_place_id_only" in plan.blockers
-    assert "businesses_requires_name_country_niche" in plan.blockers
-    assert "inspection_business_handoff_contract_pending" not in plan.blockers
+    assert plan.blockers == ()
     assert "place_id" not in plan.transient_fields
     assert "external_ref" in plan.transient_fields
-    assert "name" in plan.transient_fields
-    assert "website_url" in plan.transient_fields
+    assert "name" not in plan.transient_fields
+    assert "website_url" not in plan.transient_fields
 
 
 def test_google_plan_without_place_id_reports_blocker() -> None:

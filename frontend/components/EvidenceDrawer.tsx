@@ -1,8 +1,9 @@
 "use client";
 
+/* eslint-disable @next/next/no-img-element */
 import { Lead } from "@/types/lead";
 import FeedbackButtons from "./FeedbackButtons";
-import { X, Globe, CheckCircle2, XCircle, ExternalLink } from "lucide-react";
+import { X, Globe, CheckCircle2, XCircle, ExternalLink, MapPin, Phone, Mail } from "lucide-react";
 
 interface Props {
   lead: Lead;
@@ -27,36 +28,52 @@ export default function EvidenceDrawer({ lead, onClose }: Props) {
             <p className="text-sm text-gray-500 capitalize">{lead.niche.replace("_", " ").toLowerCase()}</p>
           </div>
 
-          <div className="space-y-3">
+          <div className="space-y-3 bg-gray-50 p-4 rounded-lg border">
             <div className="flex items-center gap-2 text-sm">
-              <Globe size={16} className="text-gray-400" />
+              <Globe size={16} className="text-gray-400 shrink-0" />
               {lead.website.has_website ? (
-                <a href={lead.website.url!} target="_blank" className="text-blue-600 hover:underline">{lead.website.url}</a>
-              ) : (
-                <span className="text-gray-500">No website</span>
-              )}
+                <a href={lead.website.url!} target="_blank" className="text-blue-600 hover:underline truncate">{lead.website.url}</a>
+              ) : <span className="text-gray-500">No website</span>}
             </div>
-            <div className="flex items-center gap-2 text-sm">
-              <CheckCircle2 size={16} className="text-green-500" />
+            
+            {lead.phone && (
+              <div className="flex items-center gap-2 text-sm">
+                <Phone size={16} className="text-gray-400 shrink-0" />
+                <span className="text-gray-700">{lead.phone}</span>
+              </div>
+            )}
+
+            {lead.email && (
+              <div className="flex items-center gap-2 text-sm">
+                <Mail size={16} className="text-gray-400 shrink-0" />
+                <span className="text-gray-700">{lead.email}</span>
+              </div>
+            )}
+
+            {lead.address && (
+              <div className="flex items-center gap-2 text-sm">
+                <MapPin size={16} className="text-gray-400 shrink-0" />
+                <span className="text-gray-700">{lead.address}</span>
+              </div>
+            )}
+
+            <div className="flex items-center gap-2 text-sm border-t pt-3 mt-3">
+              <CheckCircle2 size={16} className="text-green-500 shrink-0" />
               <span className="font-medium">WhatsApp:</span> <span className="text-gray-700">{lead.whatsapp.number}</span>
             </div>
             <div className="flex items-center gap-2 text-sm">
-              <XCircle size={16} className={lead.chatbot.value === "NO" ? "text-red-500" : "text-green-500"} />
+              <XCircle size={16} className={lead.chatbot.value === "NO" ? "text-red-500 shrink-0" : "text-green-500 shrink-0"} />
               <span className="font-medium">Chatbot:</span> <span className="text-gray-700">{lead.chatbot.value}</span>
             </div>
           </div>
 
           <div>
-            <h4 className="text-sm font-semibold text-gray-700 mb-2 flex items-center gap-2">
-               Website Screenshot
-            </h4>
+            <h4 className="text-sm font-semibold text-gray-700 mb-2">Website Screenshot</h4>
             <div className="border rounded-lg overflow-hidden bg-gray-100 relative group cursor-pointer">
               {lead.evidence_url ? (
                 <img src={lead.evidence_url} alt="Screenshot" className="w-full h-40 object-cover opacity-90 group-hover:opacity-100 transition-opacity" />
               ) : (
-                <div className="w-full h-40 flex items-center justify-center text-gray-400 text-sm">
-                  No screenshot available
-                </div>
+                <div className="w-full h-40 flex items-center justify-center text-gray-400 text-sm">No screenshot available</div>
               )}
               <div className="absolute inset-0 bg-black/20 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
                 <span className="bg-white text-gray-800 px-3 py-1 rounded text-sm font-medium shadow-sm">Click to expand</span>
@@ -70,7 +87,11 @@ export default function EvidenceDrawer({ lead, onClose }: Props) {
             <a href={lead.whatsapp.source_url} target="_blank" className="inline-flex items-center gap-1 text-xs bg-blue-100 text-blue-700 px-2 py-1 rounded hover:bg-blue-200 transition-colors">
               Source URL <ExternalLink size={12} />
             </a>
-            <p className="text-xs text-gray-500 mt-3 truncate">Source URL: {lead.whatsapp.source_url}</p>
+            {lead.maps_url && (
+              <a href={lead.maps_url} target="_blank" className="ml-2 inline-flex items-center gap-1 text-xs bg-gray-100 text-gray-700 px-2 py-1 rounded hover:bg-gray-200 transition-colors">
+                Google Maps <ExternalLink size={12} />
+              </a>
+            )}
           </div>
         </div>
 

@@ -52,6 +52,7 @@ from .persistence import (
 )
 from .providers.base import DiscoveryProvider, ProviderError
 from .providers.registry import ProviderRegistry, UnknownProviderError
+from .resilience import CircuitOpenError
 from .schemas import Candidate, DiscoveryStats
 
 if TYPE_CHECKING:
@@ -232,14 +233,14 @@ def _strong_keys(candidate: Candidate) -> tuple[str, ...]:
 def _provider_error(
     provider: str,
     query_key: str,
-    exc: ProviderError,
+    exc: ProviderError | CircuitOpenError,
 ) -> DiscoveryQueryError:
     return DiscoveryQueryError(
         provider=provider,
         query_key=query_key,
         error_type=type(exc).__name__,
         message=str(exc),
-        status_code=exc.status_code,
+        status_code=getattr(exc, "status_code", None),
     )
 
 
@@ -343,7 +344,7 @@ async def run_discovery(
                     query = planned.to_discovery_query(request)
                     try:
                         page = await current_provider.search(query)
-                    except ProviderError as exc:
+                    except (ProviderError, CircuitOpenError) as exc:
                         errors.append(
                             _provider_error(provider_name, planned.query_key, exc)
                         )
