@@ -6,6 +6,7 @@ from uuid import UUID
 import asyncpg
 from asyncpg.exceptions import UniqueViolationError
 from arq.connections import RedisSettings, create_pool
+import redis.asyncio as aioredis
 
 from app.core.arq import enqueue_search_job
 from app.core.config import settings
@@ -148,6 +149,32 @@ async def get_job_history(
     )
 
 
+async def _purge_job_from_inspection_queue(job_id: UUID) -> None:
+    """Remove pending inspection tasks for a cancelled or deleted job."""
+
+    prefix = f"inspection:{job_id}:"
+    client = aioredis.from_url(settings.REDIS_URL, decode_responses=False)
+    try:
+        raw_members = await client.zrange("leadfinder:inspection", 0, -1)
+        matching = [
+            m
+            for m in raw_members
+            if (m.decode("utf-8", errors="ignore") if isinstance(m, bytes) else str(m)).startswith(prefix)
+        ]
+        if matching:
+            await client.zrem("leadfinder:inspection", *matching)
+            job_keys = [
+                f"arq:job:{m.decode('utf-8', errors='ignore') if isinstance(m, bytes) else m}"
+                for m in matching
+            ]
+            await client.delete(*job_keys)
+    except Exception:
+        # Queue cleanup is best-effort; worker also re-checks DB job status.
+        pass
+    finally:
+        await client.aclose()
+
+
 async def cancel_job(
     conn: asyncpg.Connection,
     job_id: UUID,
@@ -180,6 +207,7 @@ async def cancel_job(
             "job_cancelled",
             {"status": "CANCELLED", "stop_reason": "CANCELLED"},
         )
+        await _purge_job_from_inspection_queue(job_id)
 
     refreshed = await repository.get_search_job(
         conn=conn,
@@ -333,6 +361,71 @@ async def delete_job(
             message="Could not delete search job.",
             status_code=409,
         )
+
+    await _purge_job_from_inspection_queue(job_id)
+
+
+async def get_job_activity(
+    conn: asyncpg.Connection,
+    job_id: UUID,
+    user_id: UUID,
+    limit: int = 50,
+) -> dict:
+    """Return live candidate activity, recent events, and worker queue health."""
+
+    job = await repository.get_search_job(
+        conn=conn,
+        job_id=job_id,
+        user_id=user_id,
+    )
+    if job is None:
+        raise NotFoundError("Search job not found.")
+
+    candidate_rows = await repository.get_job_activity_candidates(
+        conn=conn,
+        job_id=job_id,
+        limit=limit,
+    )
+    event_rows = await repository.get_recent_job_events(
+        conn=conn,
+        job_id=job_id,
+        limit=25,
+    )
+
+    inspector_online = False
+    inspection_queue_depth = 0
+    client = aioredis.from_url(settings.REDIS_URL, decode_responses=True)
+    try:
+        inspector_online = bool(
+            await client.exists("leadfinder:inspection:health-check")
+        )
+        inspection_queue_depth = int(await client.zcard("leadfinder:inspection"))
+    except Exception:
+        pass
+    finally:
+        await client.aclose()
+
+    events: list[dict] = []
+    for row in event_rows:
+        item = dict(row)
+        raw_payload = item.get("payload")
+        if isinstance(raw_payload, str):
+            try:
+                item["payload"] = json.loads(raw_payload)
+            except ValueError:
+                item["payload"] = {}
+        elif raw_payload is None:
+            item["payload"] = {}
+        events.append(item)
+
+    return {
+        "job_id": job["id"],
+        "status": job["status"],
+        "inspector_online": inspector_online,
+        "inspection_queue_depth": inspection_queue_depth,
+        "recent_events": events,
+        "candidates": [dict(row) for row in candidate_rows],
+    }
 
 
 async def get_job(

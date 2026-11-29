@@ -19,6 +19,7 @@ from app.core.deps import get_current_user, get_db
 from app.modules.search import progress, service
 from app.modules.search.schemas import (
     CreateSearchJobRequest,
+    JobActivityResponse,
     SearchJobCreatedResponse,
     SearchJobResponse,
 )
@@ -165,6 +166,24 @@ async def delete_search_job(
         user_id=UUID(str(current_user["id"])),
     )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get(
+    "/{job_id}/activity",
+    response_model=JobActivityResponse,
+)
+async def get_search_job_activity(
+    job_id: UUID,
+    limit: int = Query(default=50, ge=1, le=200),
+    conn: asyncpg.Connection = Depends(get_db),
+    current_user: dict = Depends(get_current_user),
+):
+    return await service.get_job_activity(
+        conn=conn,
+        job_id=job_id,
+        user_id=UUID(str(current_user["id"])),
+        limit=limit,
+    )
 
 
 @router.get("/{job_id}/events")

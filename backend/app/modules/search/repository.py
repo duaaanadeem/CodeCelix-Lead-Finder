@@ -277,6 +277,7 @@ async def get_resumable_candidates(
         WITH reset_candidates AS (
             UPDATE job_candidates
             SET status = 'QUEUED',
+                inspection_id = NULL,
                 last_error = NULL,
                 reject_reason = NULL,
                 updated_at = NOW()
@@ -319,6 +320,68 @@ async def delete_search_job(
         user_id,
     )
     return deleted_id is not None
+
+
+async def get_job_activity_candidates(
+    conn: asyncpg.Connection,
+    job_id: UUID,
+    limit: int = 50,
+) -> list[asyncpg.Record]:
+    """Return latest per-business inspection activity for a job."""
+
+    return await conn.fetch(
+        """
+        SELECT
+            jc.business_id,
+            b.name,
+            b.website_url,
+            jc.status,
+            jc.attempts,
+            jc.reject_reason,
+            jc.last_error,
+            i.wa_status,
+            i.wa_type,
+            i.chatbot_value,
+            jc.updated_at
+        FROM job_candidates jc
+        JOIN businesses b ON b.id = jc.business_id
+        LEFT JOIN inspections i ON i.id = jc.inspection_id
+        WHERE jc.job_id = $1
+        ORDER BY
+            CASE jc.status
+                WHEN 'INSPECTING' THEN 0
+                WHEN 'ACCEPTED' THEN 1
+                WHEN 'FAILED' THEN 2
+                WHEN 'REJECTED' THEN 3
+                WHEN 'INSPECTED' THEN 4
+                ELSE 5
+            END,
+            jc.updated_at DESC
+        LIMIT $2
+        """,
+        job_id,
+        limit,
+    )
+
+
+async def get_recent_job_events(
+    conn: asyncpg.Connection,
+    job_id: UUID,
+    limit: int = 25,
+) -> list[asyncpg.Record]:
+    """Return recent job events in reverse chronological order."""
+
+    return await conn.fetch(
+        """
+        SELECT id, type, payload, created_at
+        FROM job_events
+        WHERE job_id = $1
+        ORDER BY id DESC
+        LIMIT $2
+        """,
+        job_id,
+        limit,
+    )
 
 
 async def mark_job_enqueue_failed(

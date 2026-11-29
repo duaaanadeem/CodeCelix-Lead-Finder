@@ -59,3 +59,33 @@ class SearchJobResponse(BaseModel):
 class SearchJobCreatedResponse(BaseModel):
     job: SearchJobResponse
     message: str = "Search job created successfully"
+
+
+class ActivityCandidateResponse(BaseModel):
+    business_id: UUID
+    name: str
+    website_url: str | None = None
+    status: str
+    attempts: int = 0
+    reject_reason: str | None = None
+    last_error: str | None = None
+    wa_status: str | None = None
+    wa_type: str | None = None
+    chatbot_value: str | None = None
+    updated_at: datetime | None = None
+
+
+class ActivityEventResponse(BaseModel):
+    id: int
+    type: str
+    payload: dict = Field(default_factory=dict)
+    created_at: datetime | None = None
+
+
+class JobActivityResponse(BaseModel):
+    job_id: UUID
+    status: str
+    inspector_online: bool = False
+    inspection_queue_depth: int = 0
+    recent_events: list[ActivityEventResponse] = Field(default_factory=list)
+    candidates: list[ActivityCandidateResponse] = Field(default_factory=list)

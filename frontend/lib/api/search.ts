@@ -4,6 +4,7 @@ import type {
   CreateSearchJobRequest,
   CreateSearchJobResult,
   Estimate,
+  JobActivity,
   Market,
   SearchJob,
 } from "@/types/search";
@@ -287,6 +288,26 @@ export async function resumeSearchJob(jobId: string): Promise<SearchJob> {
 
 export async function deleteSearchJob(jobId: string): Promise<void> {
   await api.delete(`/search-jobs/${jobId}`);
+}
+
+export async function getSearchJobActivity(
+  jobId: string,
+  limit = 50,
+): Promise<JobActivity> {
+  const payload = await apiGet(`/search-jobs/${jobId}/activity?limit=${limit}`);
+  const root = asRecord(payload);
+  return {
+    job_id: asString(root.job_id) ?? jobId,
+    status: normalizeStatus(root.status),
+    inspector_online: Boolean(root.inspector_online),
+    inspection_queue_depth: asNumber(root.inspection_queue_depth) ?? 0,
+    recent_events: Array.isArray(root.recent_events)
+      ? (root.recent_events as JobActivity["recent_events"])
+      : [],
+    candidates: Array.isArray(root.candidates)
+      ? (root.candidates as JobActivity["candidates"])
+      : [],
+  };
 }
 
 interface JobEventHandlers {

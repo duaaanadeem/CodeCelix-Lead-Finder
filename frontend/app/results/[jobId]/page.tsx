@@ -64,15 +64,22 @@ function DashboardContent() {
   const indexOfFirstItem = indexOfLastItem - itemsPerPage;
   const currentLeads = filteredLeads.slice(indexOfFirstItem, indexOfLastItem);
 
-  if (loading) return <div className="p-8 text-center text-gray-500">Loading…</div>;
+  if (loading) {
+    return (
+      <div className="min-h-screen w-full bg-slate-50 p-8 text-center text-slate-500">
+        Loading…
+      </div>
+    );
+  }
 
   const totalCandidates = job?.candidates_seen || 0;
   const inspected = job?.inspected_count ?? job?.inspected ?? 0;
   const progressPercent = job && job.lead_count > 0 ? Math.round((job.accepted_count / job.lead_count) * 100) : 0;
 
   return (
-    <div className="p-8 max-w-7xl mx-auto bg-gray-50 min-h-screen">
-      <div className="flex flex-wrap justify-between items-start gap-4 mb-6">
+    <div className="min-h-screen w-full bg-slate-50 text-slate-900">
+      <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+        <div className="flex flex-wrap justify-between items-start gap-4 mb-6">
         <div>
           <Link
             href={`/search/${jobId}`}
@@ -97,8 +104,8 @@ function DashboardContent() {
         </div>
       )}
 
-      <div className="grid grid-cols-4 gap-4 mb-6">
-        <div className="bg-white p-4 rounded-xl border shadow-sm flex items-center gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+        <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex items-center gap-4">
           <div className="relative w-12 h-12 flex items-center justify-center rounded-full bg-purple-100 text-purple-700 font-bold text-sm">
              {progressPercent}%
           </div>
@@ -107,21 +114,21 @@ function DashboardContent() {
             <p className="text-xs text-gray-500">{job?.accepted_count || 0} / {job?.lead_count || 0} leads</p>
           </div>
         </div>
-        <div className="bg-white p-4 rounded-xl border shadow-sm flex items-center gap-4">
+        <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex items-center gap-4">
           <Users className="text-blue-500 w-8 h-8 p-1 bg-blue-50 rounded-lg" />
           <div>
             <p className="text-sm text-gray-500">Total Candidates</p>
             <p className="text-lg font-bold text-gray-900">{totalCandidates.toLocaleString()}</p>
           </div>
         </div>
-        <div className="bg-white p-4 rounded-xl border shadow-sm flex items-center gap-4">
+        <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex items-center gap-4">
           <Eye className="text-orange-500 w-8 h-8 p-1 bg-orange-50 rounded-lg" />
           <div>
             <p className="text-sm text-gray-500">Inspected</p>
             <p className="text-lg font-bold text-gray-900">{inspected.toLocaleString()}</p>
           </div>
         </div>
-        <div className="bg-white p-4 rounded-xl border shadow-sm flex items-center gap-4">
+        <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex items-center gap-4">
           <CheckCircle className="text-green-500 w-8 h-8 p-1 bg-green-50 rounded-lg" />
           <div>
             <p className="text-sm text-gray-500">Leads Accepted</p>
@@ -154,16 +161,17 @@ function DashboardContent() {
         <div className="flex justify-between items-center mt-4 text-sm text-gray-500">
            <p>Showing {indexOfFirstItem + 1}-{Math.min(indexOfLastItem, filteredLeads.length)} of {filteredLeads.length} results</p>
            <div className="flex gap-2">
-             <button onClick={() => setCurrentPage(p => Math.max(p - 1, 1))} disabled={currentPage === 1} className="px-3 py-1 border rounded bg-white hover:bg-gray-50 disabled:opacity-50">Prev</button>
+             <button onClick={() => setCurrentPage(p => Math.max(p - 1, 1))} disabled={currentPage === 1} className="px-3 py-1 border border-slate-200 rounded bg-white hover:bg-gray-50 disabled:opacity-50">Prev</button>
              {Array.from({ length: totalPages }, (_, i) => i + 1).map(page => (
-                <button key={page} onClick={() => setCurrentPage(page)} className={`px-3 py-1 border rounded ${currentPage === page ? 'bg-purple-600 text-white border-purple-600' : 'bg-white hover:bg-gray-50'}`}>{page}</button>
+                <button key={page} onClick={() => setCurrentPage(page)} className={`px-3 py-1 border rounded ${currentPage === page ? 'bg-purple-600 text-white border-purple-600' : 'bg-white border-slate-200 hover:bg-gray-50'}`}>{page}</button>
              ))}
-             <button onClick={() => setCurrentPage(p => Math.min(p + 1, totalPages))} disabled={currentPage === totalPages} className="px-3 py-1 border rounded bg-white hover:bg-gray-50 disabled:opacity-50">Next</button>
+             <button onClick={() => setCurrentPage(p => Math.min(p + 1, totalPages))} disabled={currentPage === totalPages} className="px-3 py-1 border border-slate-200 rounded bg-white hover:bg-gray-50 disabled:opacity-50">Next</button>
            </div>
         </div>
       )}
 
       {selectedLead && <EvidenceDrawer lead={selectedLead} onClose={() => setSelectedLead(null)} />}
+      </div>
     </div>
   );
 }

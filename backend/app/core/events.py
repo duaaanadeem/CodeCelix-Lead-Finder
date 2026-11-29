@@ -70,7 +70,7 @@ async def publish_event(event_name: str, payload: dict[str, Any], redis_client=N
     try:
         r = redis_client or get_redis()
         await r.publish(channel, message)
-        logger.debug("Event published to Redis", event=event_name, channel=channel)
+        logger.debug("Event published to Redis", event_name=event_name, channel=channel)
     except Exception as exc:
         # Fallback to structured logging if Redis is unavailable or uninitialized
-        logger.info("Event emitted (in-memory/dev)", event=event_name, channel=channel, error=str(exc))
+        logger.info("Event emitted (in-memory/dev)", event_name=event_name, channel=channel, error=str(exc))

@@ -211,3 +211,137 @@ def test_serialize_job_surfaces_live_discovery_progress():
     assert serialized["discovery_queries_total"] == 20
     assert serialized["current_city"] == "Dubai"
     assert serialized["candidates_seen"] == 37
+
+
+@pytest.mark.asyncio
+async def test_get_job_activity_returns_worker_health_and_candidates():
+    from app.modules.search import service
+
+    job_id = uuid4()
+    user_id = uuid4()
+    business_id = uuid4()
+    conn = AsyncMock()
+
+    fake_redis = MagicMock()
+    fake_redis.exists = AsyncMock(return_value=1)
+    fake_redis.zcard = AsyncMock(return_value=14)
+    fake_redis.aclose = AsyncMock()
+
+    with (
+        patch("app.modules.search.repository.get_search_job", new_callable=AsyncMock) as get_job,
+        patch(
+            "app.modules.search.repository.get_job_activity_candidates",
+            new_callable=AsyncMock,
+        ) as get_cands,
+        patch(
+            "app.modules.search.repository.get_recent_job_events",
+            new_callable=AsyncMock,
+        ) as get_events,
+        patch("app.modules.search.service.aioredis.from_url", return_value=fake_redis),
+    ):
+        get_job.return_value = {"id": job_id, "status": "RUNNING"}
+        get_cands.return_value = [
+            {
+                "business_id": business_id,
+                "name": "Apex Clinic",
+                "website_url": "https://apex.ae",
+                "status": "INSPECTING",
+                "attempts": 1,
+                "reject_reason": None,
+                "last_error": None,
+                "wa_status": None,
+                "wa_type": None,
+                "chatbot_value": None,
+                "updated_at": None,
+            }
+        ]
+        get_events.return_value = [
+            {
+                "id": 9,
+                "type": "discovery_completed",
+                "payload": '{"candidates_found": 14}',
+                "created_at": None,
+            }
+        ]
+
+        activity = await service.get_job_activity(conn, job_id, user_id)
+
+    assert activity["inspector_online"] is True
+    assert activity["inspection_queue_depth"] == 14
+    assert activity["recent_events"][0]["payload"] == {"candidates_found": 14}
+    assert activity["candidates"][0]["name"] == "Apex Clinic"
+    fake_redis.aclose.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_publish_event_does_not_collide_with_structlog_event_arg():
+    from app.core.events import publish_event
+
+    redis_ok = MagicMock()
+    redis_ok.publish = AsyncMock(return_value=1)
+    await publish_event("business.inspected", {"job_id": "j1"}, redis_client=redis_ok)
+    redis_ok.publish.assert_awaited_once()
+
+    redis_fail = MagicMock()
+    redis_fail.publish = AsyncMock(side_effect=RuntimeError("redis down"))
+    await publish_event("business.inspected", {"job_id": "j1"}, redis_client=redis_fail)
+    redis_fail.publish.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_evaluate_inspection_rejects_no_website_as_rejected_not_failed():
+    from app.modules.search.acceptance import evaluate_inspection
+
+    job_id = uuid4()
+    business_id = uuid4()
+    inspection_id = uuid4()
+
+    conn = AsyncMock()
+    make_db_context(conn)
+    conn.fetchrow = AsyncMock(
+        side_effect=[
+            {"lead_count": 50, "accepted_count": 0, "filters": {}, "status": "RUNNING"},
+            {"status": "INSPECTED"},
+            {
+                "id": inspection_id,
+                "status": "NO_WEBSITE",
+                "has_website": False,
+                "wa_number_e164": None,
+                "wa_status": None,
+                "wa_type": None,
+                "chatbot_value": "UNKNOWN",
+            },
+        ]
+    )
+
+    no_site_result = await evaluate_inspection(conn, job_id, business_id, inspection_id)
+    assert no_site_result == {
+        "accepted": False,
+        "status": "REJECTED",
+        "reason": "NO_WEBSITE",
+    }
+
+    conn_err = AsyncMock()
+    make_db_context(conn_err)
+    conn_err.fetchrow = AsyncMock(
+        side_effect=[
+            {"lead_count": 50, "accepted_count": 0, "filters": {}, "status": "RUNNING"},
+            {"status": "INSPECTED"},
+            {
+                "id": inspection_id,
+                "status": "ERROR",
+                "has_website": True,
+                "wa_number_e164": None,
+                "wa_status": None,
+                "wa_type": None,
+                "chatbot_value": "UNKNOWN",
+            },
+        ]
+    )
+
+    err_result = await evaluate_inspection(conn_err, job_id, business_id, inspection_id)
+    assert err_result == {
+        "accepted": False,
+        "status": "FAILED",
+        "reason": "INSPECTION_FAILED",
+    }

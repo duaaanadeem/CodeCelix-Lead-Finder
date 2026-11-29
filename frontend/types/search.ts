@@ -82,3 +82,33 @@ export interface LastSearchRecord {
   status: JobStatus;
   created_at: string;
 }
+
+export interface ActivityCandidate {
+  business_id: string;
+  name: string;
+  website_url?: string | null;
+  status: string;
+  attempts: number;
+  reject_reason?: string | null;
+  last_error?: string | null;
+  wa_status?: string | null;
+  wa_type?: string | null;
+  chatbot_value?: string | null;
+  updated_at?: string | null;
+}
+
+export interface ActivityEvent {
+  id: number;
+  type: string;
+  payload: Record<string, unknown>;
+  created_at?: string | null;
+}
+
+export interface JobActivity {
+  job_id: string;
+  status: JobStatus;
+  inspector_online: boolean;
+  inspection_queue_depth: number;
+  recent_events: ActivityEvent[];
+  candidates: ActivityCandidate[];
+}

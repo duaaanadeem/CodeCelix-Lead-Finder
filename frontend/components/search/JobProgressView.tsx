@@ -31,6 +31,7 @@ import {
 } from "@/lib/api/search";
 import { COUNTRY_LABELS, NICHE_LABELS } from "@/lib/search-data";
 import { clearLastSearch, readLastSearch, saveLastSearch } from "@/lib/use-last-search";
+import LiveMonitorDrawer from "@/components/search/LiveMonitorDrawer";
 
 const TERMINAL_STATUSES = new Set<JobStatus>(["COMPLETED", "PARTIAL", "FAILED", "CANCELLED"]);
 
@@ -793,6 +794,7 @@ export default function JobProgressView({ jobId }: Props) {
           </aside>
         </div>
       </main>
+      <LiveMonitorDrawer jobId={jobId} />
     </div>
   );
 }
