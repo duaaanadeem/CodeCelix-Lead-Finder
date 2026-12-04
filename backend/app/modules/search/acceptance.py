@@ -9,6 +9,8 @@ from uuid import UUID
 
 import asyncpg
 
+from app.modules.identity.quota import is_user_daily_cap_reached
+
 
 def _load_filters(raw_filters) -> dict:
     """Convert filters returned by asyncpg into a regular dictionary."""
@@ -74,7 +76,7 @@ async def evaluate_inspection(
         # Lock the job first to serialize acceptance decisions.
         job = await conn.fetchrow(
             """
-            SELECT lead_count, accepted_count, filters, status
+            SELECT user_id, lead_count, accepted_count, filters, status
             FROM search_jobs
             WHERE id = $1
             FOR UPDATE
@@ -121,6 +123,16 @@ async def evaluate_inspection(
             }
 
         if job["accepted_count"] >= job["lead_count"]:
+            return await _reject_candidate(
+                conn,
+                job_id,
+                business_id,
+                inspection_id,
+                "TARGET_ALREADY_REACHED",
+            )
+
+        job_user_id = job["user_id"] if "user_id" in job else None
+        if job_user_id is not None and await is_user_daily_cap_reached(conn, str(job_user_id)):
             return await _reject_candidate(
                 conn,
                 job_id,

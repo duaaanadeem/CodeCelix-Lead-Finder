@@ -9,6 +9,7 @@ import logging
 import secrets
 import asyncpg
 from app.core.config import settings
+from app.core.limits import get_limit
 from app.core.mailer import (
     is_smtp_configured,
     send_password_reset_email,
@@ -93,6 +94,10 @@ async def register_user(
         raise AppError("EMAIL_ALREADY_EXISTS", "A user with this email already exists", 409)
 
     hashed_pw = hash_password(password)
+    initial_cap: int | None = None
+    if role != "admin":
+        initial_cap = int(await get_limit("daily_lead_cap_per_user", default=50, conn=conn))
+
     if not settings.REQUIRE_EMAIL_VERIFICATION:
         user = await repository.create_user(
             conn,
@@ -101,6 +106,7 @@ async def register_user(
             full_name,
             role,
             email_verified=True,
+            daily_lead_cap=initial_cap,
         )
         return _to_user_response(user)
 
@@ -123,6 +129,7 @@ async def register_user(
             full_name,
             role,
             email_verified=False,
+            daily_lead_cap=initial_cap,
         )
         await repository.create_action_token(
             conn,

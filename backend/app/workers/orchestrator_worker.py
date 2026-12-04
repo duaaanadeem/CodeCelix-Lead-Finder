@@ -15,6 +15,7 @@ from arq.connections import RedisSettings
 from app.core.config import settings
 from app.core.db import init_db_pool, close_db_pool, get_db_pool
 from app.core.redis import init_redis, close_redis
+from app.modules.identity.quota import is_user_daily_cap_reached
 from app.modules.search.progress import save_job_event
 from app.modules.search.service import _purge_job_from_inspection_queue
 from app.modules.search.shortfall import calculate_shortfall
@@ -33,13 +34,16 @@ async def finalize_search_job_if_ready(
     ctx: dict,
     job_id: UUID,
 ):
-    """Finalize a job after discovery and all candidate inspections finish."""
+    """Finalize a job after discovery/inspections finish or target/daily cap is reached."""
+
+    stop_early = False
 
     async with ctx["db_pool"].acquire() as conn:
         async with conn.transaction():
             job = await conn.fetchrow(
                 """
                 SELECT
+                    user_id,
                     status,
                     lead_count,
                     accepted_count,
@@ -56,12 +60,19 @@ async def finalize_search_job_if_ready(
 
             accepted_count = job["accepted_count"]
             target_reached = accepted_count >= job["lead_count"]
+            job_user_id = job["user_id"] if "user_id" in job else None
+            daily_cap_reached = (
+                not target_reached
+                and job_user_id is not None
+                and await is_user_daily_cap_reached(conn, str(job_user_id))
+            )
+            stop_early = target_reached or daily_cap_reached
             discovery_state = job["discovery_state"]
 
             if isinstance(discovery_state, str):
                 discovery_state = json.loads(discovery_state)
 
-            if not target_reached:
+            if not stop_early:
                 if (
                     not discovery_state
                     or discovery_state.get("status") != "COMPLETED"
@@ -97,13 +108,19 @@ async def finalize_search_job_if_ready(
 
             final_status = "COMPLETED" if target_reached else "PARTIAL"
 
-            stop_reason = (
-                "TARGET_REACHED"
-                if final_status == "COMPLETED"
-                else "CANDIDATES_EXHAUSTED"
-            )
+            if target_reached:
+                stop_reason = "TARGET_REACHED"
+            elif daily_cap_reached:
+                stop_reason = "COST_CAP"
+            else:
+                stop_reason = "CANDIDATES_EXHAUSTED"
 
             shortfall_result = await calculate_shortfall(conn, job_id)
+            shortfall_message = (
+                "Daily lead limit reached for this account."
+                if daily_cap_reached and not target_reached
+                else shortfall_result["message"]
+            )
 
             updated = await conn.fetchrow(
                 """
@@ -122,7 +139,7 @@ async def finalize_search_job_if_ready(
                 final_status,
                 stop_reason,
                 json.dumps(shortfall_result, default=str),
-                shortfall_result["message"],
+                shortfall_message,
             )
 
             if updated is None:
@@ -145,7 +162,7 @@ async def finalize_search_job_if_ready(
                 final_status,
             )
 
-    if target_reached:
+    if stop_early:
         await _purge_job_from_inspection_queue(job_id)
 
 

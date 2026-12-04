@@ -41,11 +41,12 @@ async def create_user(
     full_name: str | None = None,
     role: str = "user",
     email_verified: bool = False,
+    daily_lead_cap: int | None = None,
 ) -> asyncpg.Record:
     return await conn.fetchrow(
         """
-        insert into users (email, password_hash, full_name, role, email_verified_at)
-        values ($1, $2, $3, $4, case when $5 then now() else null end)
+        insert into users (email, password_hash, full_name, role, email_verified_at, daily_lead_cap)
+        values ($1, $2, $3, $4, case when $5 then now() else null end, $6)
         returning id, email, full_name, role, is_active, email_verified_at, daily_lead_cap, created_at
         """,
         email,
@@ -53,6 +54,7 @@ async def create_user(
         full_name,
         role,
         email_verified,
+        daily_lead_cap,
     )
 
 

@@ -88,6 +88,7 @@ async def test_cookie_authentication_flow():
                 "full_name": "Cookie Tester",
             })
             assert reg_res.status_code == 201
+            assert reg_res.json()["daily_lead_cap"] == 50
             client.cookies.clear()
 
             # 1. Login with newly registered user
@@ -138,6 +139,7 @@ async def test_refresh_cookie_path_works_behind_api_proxy():
                 "full_name": "Cookie Path Tester",
             })
             assert reg_res.status_code == 201
+            assert reg_res.json()["daily_lead_cap"] == 50
             client.cookies.clear()
 
             login_res = await client.post("/v1/auth/login", json={
@@ -286,9 +288,11 @@ async def test_quota_audit_usage_storage_and_admin_mounts():
     assert "/v1/admin/chatbot-signatures" in openapi_paths
     assert "/v1/evidence/{file_name}" in openapi_paths
 
-    email = f"quota-{uuid.uuid4().hex[:8]}@codecelix.com"
+    email = f"quota-admin-{uuid.uuid4().hex[:8]}@codecelix.com"
+    regular_email = f"quota-user-{uuid.uuid4().hex[:8]}@codecelix.com"
     created_file: Path | None = None
     user_id: str | None = None
+    regular_user_id: str | None = None
 
     await init_db_pool()
     try:
@@ -296,7 +300,7 @@ async def test_quota_audit_usage_storage_and_admin_mounts():
             row = await conn.fetchrow(
                 """
                 insert into users (email, password_hash, full_name, role, daily_lead_cap)
-                values ($1, $2, 'Quota Admin', 'admin', 30)
+                values ($1, $2, 'Quota Admin', 'admin', null)
                 returning id::text
                 """,
                 email,
@@ -304,8 +308,22 @@ async def test_quota_audit_usage_storage_and_admin_mounts():
             )
             user_id = row["id"]
 
-            # 1. Quota check works against v_user_daily_usage without active jobs
-            assert await check_user_quota(conn, user_id, 20) == 30
+            # Admins are unlimited regardless of requested lead count
+            assert await check_user_quota(conn, user_id, 5000) >= 5000
+
+            reg_row = await conn.fetchrow(
+                """
+                insert into users (email, password_hash, full_name, role, daily_lead_cap)
+                values ($1, $2, 'Quota Regular User', 'user', 30)
+                returning id::text
+                """,
+                regular_email,
+                hash_password("QuotaPass123!"),
+            )
+            regular_user_id = reg_row["id"]
+
+            # 1. Quota check enforces per-user daily cap on non-admin users
+            assert await check_user_quota(conn, regular_user_id, 20) == 30
 
             # Insert an active QUEUED job consuming 20 of 30 leads today
             await conn.execute(
@@ -313,11 +331,11 @@ async def test_quota_audit_usage_storage_and_admin_mounts():
                 insert into search_jobs (user_id, country, niche, lead_count, status)
                 values ($1, 'AE', 'REAL_ESTATE', 20, 'QUEUED')
                 """,
-                user_id,
+                regular_user_id,
             )
-            assert await check_user_quota(conn, user_id, 10) == 10
+            assert await check_user_quota(conn, regular_user_id, 10) == 10
             with pytest.raises(QuotaExceededError):
-                await check_user_quota(conn, user_id, 11)
+                await check_user_quota(conn, regular_user_id, 11)
 
             # 2. write_audit & record_usage write cleanly to audit_log & provider_usage
             await write_audit(
@@ -378,6 +396,9 @@ async def test_quota_audit_usage_storage_and_admin_mounts():
         if created_file and created_file.exists():
             created_file.unlink()
         async with get_db_pool().acquire() as conn:
+            if regular_user_id:
+                await conn.execute("delete from search_jobs where user_id = $1", regular_user_id)
+                await conn.execute("delete from users where id = $1", regular_user_id)
             if user_id:
                 await conn.execute("delete from search_jobs where user_id = $1", user_id)
                 await conn.execute("delete from audit_log where actor_user_id = $1", user_id)

@@ -60,7 +60,7 @@ insert into app_limits (key, value, description) values
   ('max_leads_per_job',          '200',  'FR-03 upper bound (DB check also enforces 200)'),
   ('min_leads_per_job',          '1',    'FR-03 lower bound (UI may show 10)'),
   ('default_lead_count',         '50',   'Search form default'),
-  ('daily_lead_cap_per_user',    '500',  'Per-user daily cap; users.daily_lead_cap overrides'),
+  ('daily_lead_cap_per_user',    '50',   'Per-user daily cap; users.daily_lead_cap overrides'),
   ('candidate_multiplier',       '15',   'max_candidates = multiplier x requested leads'),
   ('oversampling_factor',        '3',    'Keep inspection queue at ~3x remaining need'),
   ('max_cost_usd_per_job',       '20',   'PLACEHOLDER - tune after pilot'),
