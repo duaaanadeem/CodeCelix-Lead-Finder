@@ -25,6 +25,7 @@ export interface AdminUser {
   full_name: string | null;
   role: "admin" | "user";
   is_active: boolean;
+  email_verified?: boolean;
   daily_lead_cap: number | null;
   created_at: string;
 }

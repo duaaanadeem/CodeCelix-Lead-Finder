@@ -4,12 +4,12 @@ import { Suspense, useState } from "react";
 import type { FormEvent } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { AlertCircle, ArrowRight, CheckCircle2, Eye, EyeOff, Loader2, Lock, Mail } from "lucide-react";
+import { AlertCircle, ArrowRight, CheckCircle2, Eye, EyeOff, Loader2, Lock, Mail, RefreshCw } from "lucide-react";
 import AuthShell from "@/components/auth/AuthShell";
 import GuestGuard from "@/components/auth/GuestGuard";
-import { getApiErrorMessage, loginWithPassword } from "@/lib/api/auth";
+import { getApiErrorCode, getApiErrorMessage, loginWithPassword, resendVerificationEmail } from "@/lib/api/auth";
 
-const GUEST_PATHS = ["/login", "/register", "/forgot-password", "/reset-password"];
+const GUEST_PATHS = ["/login", "/register", "/verify-email", "/forgot-password", "/reset-password"];
 
 function getSafeNextPath(rawNext: string | null): string {
   if (!rawNext || !rawNext.startsWith("/") || rawNext.startsWith("//")) {
@@ -27,16 +27,22 @@ function LoginForm() {
 
   const nextPath = getSafeNextPath(searchParams.get("next"));
   const justReset = searchParams.get("reset") === "1";
+  const justVerified = searchParams.get("verified") === "1";
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [needsVerify, setNeedsVerify] = useState(false);
+  const [resending, setResending] = useState(false);
+  const [resendMsg, setResendMsg] = useState<string | null>(null);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
+    setNeedsVerify(false);
+    setResendMsg(null);
     setBusy(true);
 
     try {
@@ -44,7 +50,23 @@ function LoginForm() {
       router.replace(nextPath);
     } catch (err) {
       setError(getApiErrorMessage(err, "Unable to sign in. Check your credentials and try again."));
+      setNeedsVerify(getApiErrorCode(err) === "EMAIL_NOT_VERIFIED");
       setBusy(false);
+    }
+  };
+
+  const handleResend = async () => {
+    const cleanEmail = email.trim();
+    if (!cleanEmail) return;
+    setResending(true);
+    setResendMsg(null);
+    try {
+      const res = await resendVerificationEmail(cleanEmail);
+      setResendMsg(res.message);
+    } catch (err) {
+      setError(getApiErrorMessage(err, "Could not resend verification email."));
+    } finally {
+      setResending(false);
     }
   };
 
@@ -70,10 +92,45 @@ function LoginForm() {
         </div>
       )}
 
+      {justVerified && (
+        <div className="mb-5 flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-3 text-sm text-emerald-800">
+          <CheckCircle2 size={18} className="mt-0.5 shrink-0 text-emerald-600" />
+          <span>Email verified successfully. You can sign in now.</span>
+        </div>
+      )}
+
+      {resendMsg && (
+        <div className="mb-5 flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-3 text-sm text-emerald-800">
+          <CheckCircle2 size={18} className="mt-0.5 shrink-0 text-emerald-600" />
+          <span>{resendMsg}</span>
+        </div>
+      )}
+
       {error && (
-        <div className="mb-5 flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-3 text-sm text-red-700">
-          <AlertCircle size={18} className="mt-0.5 shrink-0 text-red-600" />
-          <span>{error}</span>
+        <div className="mb-5 space-y-2.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-3 text-sm text-red-700">
+          <div className="flex items-start gap-2.5">
+            <AlertCircle size={18} className="mt-0.5 shrink-0 text-red-600" />
+            <span>{error}</span>
+          </div>
+          {needsVerify && (
+            <div className="flex flex-wrap items-center gap-2 pl-7">
+              <button
+                type="button"
+                onClick={handleResend}
+                disabled={resending}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-red-300 bg-white px-2.5 py-1 text-xs font-semibold text-red-700 hover:bg-red-100/50 disabled:opacity-60"
+              >
+                {resending ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />}
+                Resend verification email
+              </button>
+              <Link
+                href="/verify-email"
+                className="text-xs font-semibold text-red-800 underline hover:text-red-900"
+              >
+                Enter token manually
+              </Link>
+            </div>
+          )}
         </div>
       )}
 

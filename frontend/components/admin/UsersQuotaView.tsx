@@ -224,15 +224,26 @@ export default function UsersQuotaView() {
                         </span>
                       </td>
                       <td className="px-4 py-3.5">
-                        <span
-                          className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                            u.is_active
-                              ? "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200"
-                              : "bg-red-50 text-red-700 ring-1 ring-red-200"
-                          }`}
-                        >
-                          {u.is_active ? "Active" : "Inactive"}
-                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span
+                            className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                              u.is_active
+                                ? "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200"
+                                : "bg-red-50 text-red-700 ring-1 ring-red-200"
+                            }`}
+                          >
+                            {u.is_active ? "Active" : "Inactive"}
+                          </span>
+                          <span
+                            className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                              u.email_verified
+                                ? "bg-blue-50 text-blue-700 ring-1 ring-blue-200"
+                                : "bg-amber-50 text-amber-700 ring-1 ring-amber-200"
+                            }`}
+                          >
+                            {u.email_verified ? "Verified" : "Unverified"}
+                          </span>
+                        </div>
                       </td>
                       <td className="px-4 py-3.5 text-xs text-slate-500">
                         {formatDate(u.created_at)}

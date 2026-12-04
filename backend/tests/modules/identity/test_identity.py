@@ -388,3 +388,73 @@ async def test_quota_audit_usage_storage_and_admin_mounts():
             )
         invalidate_limits_cache()
         await close_db_pool()
+
+
+@pytest.mark.asyncio
+async def test_email_verification_register_block_verify_and_login_flow(monkeypatch: pytest.MonkeyPatch):
+    import uuid
+    from app.core.config import settings
+    from app.core.db import get_db_pool
+    from app.modules.identity import service as identity_service
+
+    sent_tokens: list[tuple[str, str]] = []
+
+    async def fake_send_verification(to_email: str, full_name: str | None, raw_token: str) -> None:
+        del full_name
+        sent_tokens.append((to_email, raw_token))
+
+    monkeypatch.setattr(settings, "REQUIRE_EMAIL_VERIFICATION", True)
+    monkeypatch.setattr(settings, "SMTP_USERNAME", "mailer@gmail.com")
+    monkeypatch.setattr(settings, "SMTP_PASSWORD", "test-app-pass")
+    monkeypatch.setattr(identity_service, "send_verification_email", fake_send_verification)
+
+    email = f"verify-{uuid.uuid4().hex[:8]}@codecelix.com"
+    password = "VerifyPass123!"
+
+    await init_db_pool()
+    try:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            reg_res = await client.post("/v1/auth/register", json={
+                "email": email,
+                "password": password,
+                "full_name": "Verify Tester",
+            })
+            assert reg_res.status_code == 201
+            assert reg_res.json()["email_verified"] is False
+            assert len(sent_tokens) == 1
+            first_token = sent_tokens[0][1]
+
+            blocked_login = await client.post("/v1/auth/login", json={
+                "email": email,
+                "password": password,
+            })
+            assert blocked_login.status_code == 403
+            assert blocked_login.json()["code"] == "EMAIL_NOT_VERIFIED"
+
+            resend_res = await client.post("/v1/auth/resend-verification", json={"email": email})
+            assert resend_res.status_code == 200
+            assert len(sent_tokens) == 2
+            second_token = sent_tokens[1][1]
+            assert second_token != first_token
+
+            stale_verify = await client.post("/v1/auth/verify-email", json={"token": first_token})
+            assert stale_verify.status_code == 400
+            assert stale_verify.json()["code"] == "INVALID_VERIFICATION_TOKEN"
+
+            ok_verify = await client.post("/v1/auth/verify-email", json={"token": second_token})
+            assert ok_verify.status_code == 200
+
+            reused_verify = await client.post("/v1/auth/verify-email", json={"token": second_token})
+            assert reused_verify.status_code == 400
+
+            good_login = await client.post("/v1/auth/login", json={
+                "email": email,
+                "password": password,
+            })
+            assert good_login.status_code == 200
+            assert good_login.json()["user"]["email_verified"] is True
+            assert "access_token" in good_login.cookies
+    finally:
+        async with get_db_pool().acquire() as conn:
+            await conn.execute("delete from users where email = $1", email)
+        await close_db_pool()

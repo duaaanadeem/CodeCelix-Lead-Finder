@@ -58,6 +58,17 @@ class Settings(BaseSettings):
     YELP_API_KEY: str | None = None
     COMPANIES_HOUSE_API_KEY: str | None = None
 
+    # Email / SMTP Verification & Password Reset
+    SMTP_HOST: str = "smtp.gmail.com"
+    SMTP_PORT: int = 587
+    SMTP_USERNAME: str | None = None
+    SMTP_PASSWORD: str | None = None
+    SMTP_FROM_EMAIL: str | None = None
+    SMTP_FROM_NAME: str = "CodeCelix Lead Finder"
+    SMTP_USE_TLS: bool = True
+    APP_BASE_URL: str = "http://localhost:3000"
+    REQUIRE_EMAIL_VERIFICATION: bool = False
+
     # Browser Inspector
     PLAYWRIGHT_HEADLESS: bool = True
     INSPECTOR_TIMEOUT_SECONDS: int = 45

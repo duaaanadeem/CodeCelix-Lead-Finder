@@ -5,6 +5,8 @@ export const API_BASE = (process.env.NEXT_PUBLIC_API_BASE_URL ?? "/api/v1").repl
 const AUTH_BYPASS_PATHS = [
   "/auth/login",
   "/auth/register",
+  "/auth/verify-email",
+  "/auth/resend-verification",
   "/auth/refresh",
   "/auth/logout",
   "/auth/forgot-password",
@@ -98,7 +100,7 @@ api.interceptors.response.use(
       }
       if (typeof window !== "undefined") {
         const path = window.location.pathname;
-        const publicPaths = ["/login", "/register", "/forgot-password", "/reset-password"];
+        const publicPaths = ["/login", "/register", "/verify-email", "/forgot-password", "/reset-password"];
         if (!publicPaths.some((p) => path.startsWith(p))) {
           const next = `${window.location.pathname}${window.location.search}`;
           window.location.replace(`/login?next=${encodeURIComponent(next)}`);

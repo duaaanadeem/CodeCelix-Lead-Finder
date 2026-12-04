@@ -10,7 +10,16 @@ import httpx
 import pytest
 import pytest_asyncio
 
+from app.core.config import settings
 from app.main import app
+
+
+@pytest.fixture(autouse=True)
+def _isolate_smtp_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Ensure local .env SMTP credentials never trigger real emails or block registration in tests."""
+    monkeypatch.setattr(settings, "SMTP_USERNAME", None)
+    monkeypatch.setattr(settings, "SMTP_PASSWORD", None)
+    monkeypatch.setattr(settings, "REQUIRE_EMAIL_VERIFICATION", False)
 
 
 def make_mock_db_pool(conn: AsyncMock | None = None) -> tuple[MagicMock, AsyncMock]:

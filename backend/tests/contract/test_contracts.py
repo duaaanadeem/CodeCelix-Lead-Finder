@@ -38,6 +38,8 @@ def test_required_api_routes_are_registered() -> None:
         "/health": {"get"},
         "/v1/auth/register": {"post"},
         "/v1/auth/login": {"post"},
+        "/v1/auth/verify-email": {"post"},
+        "/v1/auth/resend-verification": {"post"},
         "/v1/auth/me": {"get"},
         "/v1/auth/refresh": {"post"},
         "/v1/auth/logout": {"post"},
