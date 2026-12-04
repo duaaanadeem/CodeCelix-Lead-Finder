@@ -26,7 +26,7 @@ async def get_effective_daily_cap(conn: asyncpg.Connection, user_id: str) -> int
 
     default_cap = await get_limit("daily_lead_cap_per_user", default=None, conn=conn)
     if default_cap is None:
-        default_cap = await get_limit("default_daily_lead_cap", default=50, conn=conn)
+        default_cap = await get_limit("default_daily_lead_cap", default=500, conn=conn)
     return int(default_cap)
 
 

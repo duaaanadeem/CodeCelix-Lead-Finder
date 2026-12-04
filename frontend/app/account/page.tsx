@@ -98,7 +98,7 @@ function AccountSettings({ user }: { user: AuthUser }) {
               {user.email} &middot; Role: <span className="font-medium uppercase">{user.role}</span>
               {" · "}Daily cap:{" "}
               <span className="font-medium text-slate-700">
-                {user.role === "admin" ? "Unlimited" : `${user.daily_lead_cap ?? 50} leads/day`}
+                {user.role === "admin" ? "Unlimited" : `${user.daily_lead_cap ?? 500} leads/day`}
               </span>
             </p>
           </div>

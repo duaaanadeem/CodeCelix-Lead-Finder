@@ -96,7 +96,7 @@ async def register_user(
     hashed_pw = hash_password(password)
     initial_cap: int | None = None
     if role != "admin":
-        initial_cap = int(await get_limit("daily_lead_cap_per_user", default=50, conn=conn))
+        initial_cap = int(await get_limit("daily_lead_cap_per_user", default=500, conn=conn))
 
     if not settings.REQUIRE_EMAIL_VERIFICATION:
         user = await repository.create_user(

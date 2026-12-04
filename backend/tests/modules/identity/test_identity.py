@@ -88,7 +88,7 @@ async def test_cookie_authentication_flow():
                 "full_name": "Cookie Tester",
             })
             assert reg_res.status_code == 201
-            assert reg_res.json()["daily_lead_cap"] == 50
+            assert reg_res.json()["daily_lead_cap"] == 500
             client.cookies.clear()
 
             # 1. Login with newly registered user
@@ -139,7 +139,7 @@ async def test_refresh_cookie_path_works_behind_api_proxy():
                 "full_name": "Cookie Path Tester",
             })
             assert reg_res.status_code == 201
-            assert reg_res.json()["daily_lead_cap"] == 50
+            assert reg_res.json()["daily_lead_cap"] == 500
             client.cookies.clear()
 
             login_res = await client.post("/v1/auth/login", json={

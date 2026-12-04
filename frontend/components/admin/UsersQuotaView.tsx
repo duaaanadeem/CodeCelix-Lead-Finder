@@ -19,7 +19,7 @@ import { getApiErrorMessage } from "@/lib/api/auth";
 import type { AdminUser } from "@/types/admin";
 
 const PAGE_SIZE = 50;
-const FALLBACK_DEFAULT_CAP = 50;
+const FALLBACK_DEFAULT_CAP = 500;
 
 function formatDate(iso: string): string {
   const dt = new Date(iso);

@@ -172,7 +172,7 @@ async def is_job_running(job_id: str) -> bool:
                    ) < COALESCE(
                        u.daily_lead_cap,
                        (SELECT (value #>> '{}')::int FROM app_limits WHERE key = 'daily_lead_cap_per_user'),
-                       50
+                       500
                    )
                )
             FROM search_jobs j
