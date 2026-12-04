@@ -73,13 +73,27 @@ def test_phone_normalization_and_mobile_check():
 
 @pytest.mark.asyncio
 async def test_cookie_authentication_flow():
+    import uuid
+    from app.core.db import get_db_pool
+
+    email = f"cookie-{uuid.uuid4().hex[:8]}@codecelix.com"
+    password = "SuperPassword123!"
+
     await init_db_pool()
     try:
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
-            # 1. Login with user created earlier
+            reg_res = await client.post("/v1/auth/register", json={
+                "email": email,
+                "password": password,
+                "full_name": "Cookie Tester",
+            })
+            assert reg_res.status_code == 201
+            client.cookies.clear()
+
+            # 1. Login with newly registered user
             login_res = await client.post("/v1/auth/login", json={
-                "email": "ali@codecelix.com",
-                "password": "SuperPassword123!",
+                "email": email,
+                "password": password,
             })
             assert login_res.status_code == 200
             # Check Set-Cookie headers
@@ -90,7 +104,7 @@ async def test_cookie_authentication_flow():
             # 2. Access /v1/auth/me using ONLY cookies (NO Authorization header)
             me_res = await client.get("/v1/auth/me")
             assert me_res.status_code == 200
-            assert me_res.json()["email"] == "ali@codecelix.com"
+            assert me_res.json()["email"] == email
 
             # 3. Refresh using ONLY the cookie
             ref_res = await client.post("/v1/auth/refresh")
@@ -102,17 +116,33 @@ async def test_cookie_authentication_flow():
             logout_res = await client.post("/v1/auth/logout")
             assert logout_res.status_code == 200
     finally:
+        async with get_db_pool().acquire() as conn:
+            await conn.execute("delete from users where email = $1", email)
         await close_db_pool()
 
 
 @pytest.mark.asyncio
 async def test_refresh_cookie_path_works_behind_api_proxy():
+    import uuid
+    from app.core.db import get_db_pool
+
+    email = f"cookie-path-{uuid.uuid4().hex[:8]}@codecelix.com"
+    password = "SuperPassword123!"
+
     await init_db_pool()
     try:
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            reg_res = await client.post("/v1/auth/register", json={
+                "email": email,
+                "password": password,
+                "full_name": "Cookie Path Tester",
+            })
+            assert reg_res.status_code == 201
+            client.cookies.clear()
+
             login_res = await client.post("/v1/auth/login", json={
-                "email": "ali@codecelix.com",
-                "password": "SuperPassword123!",
+                "email": email,
+                "password": password,
             })
             assert login_res.status_code == 200
             set_cookie_headers = login_res.headers.get_list("set-cookie")
@@ -121,6 +151,8 @@ async def test_refresh_cookie_path_works_behind_api_proxy():
             assert "Path=/" in refresh_headers[0]
             assert "Path=/v1/auth" not in refresh_headers[0]
     finally:
+        async with get_db_pool().acquire() as conn:
+            await conn.execute("delete from users where email = $1", email)
         await close_db_pool()
 
 
