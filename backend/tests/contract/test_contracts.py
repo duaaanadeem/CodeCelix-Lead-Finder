@@ -18,6 +18,7 @@ from app.core.events import (
     SearchJobFinishedEvent,
 )
 from app.main import app
+from scripts.export_openapi import build_openapi_schema
 
 OPENAPI_SPEC_PATH = Path(__file__).resolve().parents[2] / "docs" / "openapi.json"
 
@@ -27,7 +28,7 @@ def test_openapi_schema_matches_committed_spec() -> None:
         f"Missing {OPENAPI_SPEC_PATH}; run python scripts/export_openapi.py"
     )
     committed = json.loads(OPENAPI_SPEC_PATH.read_text(encoding="utf-8"))
-    live = app.openapi()
+    live = build_openapi_schema()
     assert committed == live
 
 

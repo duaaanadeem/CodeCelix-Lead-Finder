@@ -13,7 +13,7 @@ COPY app ./app
 
 RUN pip install --no-cache-dir --break-system-packages . \
     && python -m playwright install chromium \
-    && useradd --create-home --uid 1001 --shell /bin/bash inspector \
+    && useradd --create-home --shell /bin/bash inspector \
     && mkdir -p /app/.evidence \
     && chown -R inspector:inspector /app \
     && chmod -R a+rX /ms-playwright

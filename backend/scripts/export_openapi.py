@@ -14,10 +14,35 @@ if str(BACKEND_DIR) not in sys.path:
 from app.main import app  # noqa: E402
 
 OPENAPI_PATH = BACKEND_DIR / "docs" / "openapi.json"
+_LEGACY_DECIMAL_PATTERN = r"^(?!^[-+.]*$)[+-]?0*\d*\.?\d*$"
+
+
+def _normalize_openapi_schema(node: object) -> object:
+    if isinstance(node, dict):
+        if (
+            node.get("type") == "string"
+            and node.get("pattern") == _LEGACY_DECIMAL_PATTERN
+        ):
+            return {
+                key: _normalize_openapi_schema(value)
+                for key, value in node.items()
+                if key != "pattern"
+            }
+        return {
+            key: _normalize_openapi_schema(value)
+            for key, value in node.items()
+        }
+    if isinstance(node, list):
+        return [_normalize_openapi_schema(item) for item in node]
+    return node
+
+
+def build_openapi_schema() -> dict:
+    return _normalize_openapi_schema(app.openapi())
 
 
 def render_openapi_json() -> str:
-    schema = app.openapi()
+    schema = build_openapi_schema()
     return json.dumps(schema, indent=2, sort_keys=True) + "\n"
 
 
