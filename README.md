@@ -53,7 +53,7 @@ psql -U postgres -d leadfinder -f backend/db/seeds/002_seed.sql
 Load the GeoNames city catalog into `cities` (from `backend/`):
 ```bash
 cd backend
-python -m app.modules.market.geonames_loader
+python -m app.modules.market.geonames_loader --download
 ```
 
 ---
@@ -109,7 +109,7 @@ docker compose -f backend/docker/docker-compose.yml up --build
 ```
 In another terminal, load the GeoNames city catalog once PostgreSQL is healthy:
 ```bash
-docker compose -f backend/docker/docker-compose.yml exec api python -m app.modules.market.geonames_loader
+docker compose -f backend/docker/docker-compose.yml exec api python -m app.modules.market.geonames_loader --download
 ```
 
 ---

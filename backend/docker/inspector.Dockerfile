@@ -1,5 +1,5 @@
 # Inspector Dockerfile: Playwright browser, non-root user, resource-limited, downloads disabled
-FROM mcr.microsoft.com/playwright/python:v1.48.0-jammy
+FROM mcr.microsoft.com/playwright/python:v1.50.0-noble
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -11,7 +11,7 @@ WORKDIR /app
 COPY pyproject.toml ./
 COPY app ./app
 
-RUN pip install --no-cache-dir . \
+RUN pip install --no-cache-dir --break-system-packages . \
     && python -m playwright install chromium \
     && useradd --create-home --uid 1001 --shell /bin/bash inspector \
     && mkdir -p /app/.evidence \
