@@ -116,6 +116,19 @@ export default function AuthGuard({ children }: AuthGuardProps) {
               <KeyRound size={13} className="text-cyan-300" />
               <span className="hidden sm:inline">Account</span>
             </Link>
+            {user.role === "admin" && (
+              <Link
+                href="/admin"
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                  pathname.startsWith("/admin")
+                    ? "border-blue-400/40 bg-blue-500/20 text-white"
+                    : "border-white/10 bg-white/5 text-slate-200 hover:bg-white/10"
+                }`}
+              >
+                <Shield size={13} className="text-blue-300" />
+                <span className="hidden sm:inline">Admin</span>
+              </Link>
+            )}
             <button
               type="button"
               onClick={handleSignOut}
