@@ -16,6 +16,7 @@ from app.core.config import settings
 from app.core.db import init_db_pool, close_db_pool, get_db_pool
 from app.core.redis import init_redis, close_redis
 from app.modules.search.progress import save_job_event
+from app.modules.search.service import _purge_job_from_inspection_queue
 from app.modules.search.shortfall import calculate_shortfall
 
 logger = logging.getLogger(__name__)
@@ -53,38 +54,48 @@ async def finalize_search_job_if_ready(
             if job is None or job["status"] != "RUNNING":
                 return
 
+            accepted_count = job["accepted_count"]
+            target_reached = accepted_count >= job["lead_count"]
             discovery_state = job["discovery_state"]
 
             if isinstance(discovery_state, str):
                 discovery_state = json.loads(discovery_state)
 
-            if (
-                not discovery_state
-                or discovery_state.get("status") != "COMPLETED"
-            ):
-                return
+            if not target_reached:
+                if (
+                    not discovery_state
+                    or discovery_state.get("status") != "COMPLETED"
+                ):
+                    return
 
-            remaining = await conn.fetchval(
-                """
-                SELECT COUNT(*)
-                FROM job_candidates
-                WHERE job_id = $1
-                  AND status = ANY($2::text[])
-                """,
-                job_id,
-                list(UNFINISHED_CANDIDATE_STATUSES),
-            )
+                remaining = await conn.fetchval(
+                    """
+                    SELECT COUNT(*)
+                    FROM job_candidates
+                    WHERE job_id = $1
+                      AND status = ANY($2::text[])
+                    """,
+                    job_id,
+                    list(UNFINISHED_CANDIDATE_STATUSES),
+                )
 
-            if remaining > 0:
-                return
+                if remaining > 0:
+                    return
+            else:
+                await conn.execute(
+                    """
+                    UPDATE job_candidates
+                    SET status = 'REJECTED',
+                        reject_reason = 'TARGET_ALREADY_REACHED',
+                        updated_at = NOW()
+                    WHERE job_id = $1
+                      AND status = ANY($2::text[])
+                    """,
+                    job_id,
+                    list(UNFINISHED_CANDIDATE_STATUSES),
+                )
 
-            accepted_count = job["accepted_count"]
-
-            final_status = (
-                "COMPLETED"
-                if accepted_count >= job["lead_count"]
-                else "PARTIAL"
-            )
+            final_status = "COMPLETED" if target_reached else "PARTIAL"
 
             stop_reason = (
                 "TARGET_REACHED"
@@ -133,6 +144,9 @@ async def finalize_search_job_if_ready(
                 job_id,
                 final_status,
             )
+
+    if target_reached:
+        await _purge_job_from_inspection_queue(job_id)
 
 
 
@@ -293,14 +307,17 @@ async def reconcile_inspection_results(ctx: dict):
                 candidate["business_id"],
             )
 
-    # Finalize jobs even when no inspection event was received.
+    # Finalize jobs that finished discovery or already reached their lead target.
     async with ctx["db_pool"].acquire() as conn:
         completed_jobs = await conn.fetch(
             """
             SELECT id
             FROM search_jobs
             WHERE status = 'RUNNING'
-              AND discovery_state->>'status' = 'COMPLETED'
+              AND (
+                  discovery_state->>'status' = 'COMPLETED'
+                  OR accepted_count >= lead_count
+              )
             """
         )
 

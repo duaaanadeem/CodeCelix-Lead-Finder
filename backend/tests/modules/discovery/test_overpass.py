@@ -379,3 +379,61 @@ async def test_overpass_fails_over_to_mirror_on_502() -> None:
         "https://mirror.example/api/interpreter",
     ]
     assert [c.name for c in page.candidates] == ["Mirror Clinic"]
+
+
+@pytest.mark.asyncio
+async def test_overpass_fails_over_on_html_200_error_page() -> None:
+    requested_urls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requested_urls.append(str(request.url))
+        if "primary.example" in str(request.url):
+            return httpx.Response(
+                200,
+                headers={"Content-Type": "text/html; charset=utf-8"},
+                text="<html><body>OSM3S Response Error</body></html>",
+            )
+        return httpx.Response(
+            200,
+            json={
+                "elements": [
+                    {
+                        "type": "node",
+                        "id": 88,
+                        "lat": 25.2,
+                        "lon": 55.2,
+                        "tags": {"name": "Healthy Mirror Realty", "website": "https://healthy.ae"},
+                    }
+                ]
+            },
+        )
+
+    provider = OverpassProvider(
+        OverpassConfig(
+            base_url="https://primary.example/api/interpreter",
+            fallback_urls=("https://healthy.example/api/interpreter",),
+            min_request_interval_seconds=0,
+            retry_base_delay=0,
+            retry_jitter=0,
+            max_attempts=3,
+        ),
+        client=_mock_client(handler),
+        sleep=_noop_sleep,
+    )
+
+    page = await provider.search(
+        DiscoveryQuery(
+            text_query="real estate",
+            country="AE",
+            niche="REAL_ESTATE",
+            city="Dubai",
+            latitude=25.2,
+            longitude=55.2,
+        )
+    )
+
+    assert requested_urls == [
+        "https://primary.example/api/interpreter",
+        "https://healthy.example/api/interpreter",
+    ]
+    assert [c.name for c in page.candidates] == ["Healthy Mirror Realty"]

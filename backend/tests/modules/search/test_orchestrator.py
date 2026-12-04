@@ -345,3 +345,56 @@ async def test_evaluate_inspection_rejects_no_website_as_rejected_not_failed():
         "status": "FAILED",
         "reason": "INSPECTION_FAILED",
     }
+
+
+@pytest.mark.asyncio
+async def test_finalize_search_job_completes_immediately_when_target_reached():
+    from app.workers.orchestrator_worker import finalize_search_job_if_ready
+
+    job_id = uuid4()
+    conn = AsyncMock()
+    conn.fetchrow = AsyncMock(
+        side_effect=[
+            {
+                "status": "RUNNING",
+                "lead_count": 50,
+                "accepted_count": 50,
+                "discovery_state": {"status": "COMPLETED"},
+            },
+            {"id": job_id},
+        ]
+    )
+    ctx = make_db_context(conn)
+    shortfall_payload = {
+        "requested": 50,
+        "accepted": 50,
+        "missing": 0,
+        "total_rejected": 0,
+        "breakdown": {},
+        "message": "The requested number of leads was reached.",
+    }
+
+    with (
+        patch(
+            "app.workers.orchestrator_worker.calculate_shortfall",
+            new_callable=AsyncMock,
+            return_value=shortfall_payload,
+        ),
+        patch(
+            "app.workers.orchestrator_worker.save_job_event",
+            new_callable=AsyncMock,
+        ) as save_evt,
+        patch(
+            "app.workers.orchestrator_worker._purge_job_from_inspection_queue",
+            new_callable=AsyncMock,
+        ) as purge_queue,
+    ):
+        await finalize_search_job_if_ready(ctx, job_id)
+
+    conn.execute.assert_awaited_once()
+    assert "TARGET_ALREADY_REACHED" in conn.execute.call_args[0][0]
+    save_evt.assert_awaited_once()
+    assert save_evt.call_args[0][2] == "job_completed"
+    assert save_evt.call_args[0][3]["status"] == "COMPLETED"
+    assert save_evt.call_args[0][3]["stop_reason"] == "TARGET_REACHED"
+    purge_queue.assert_awaited_once_with(job_id)
