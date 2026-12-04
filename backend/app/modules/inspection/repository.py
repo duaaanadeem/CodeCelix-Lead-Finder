@@ -152,13 +152,17 @@ async def load_chatbot_signatures() -> list[VendorMatch]:
 
 
 async def is_job_running(job_id: str) -> bool:
-    """Return True if the search job still exists and is RUNNING."""
+    """Return True if the search job is RUNNING and still needs more leads."""
     async with get_db_pool().acquire() as connection:
-        status = await connection.fetchval(
-            "SELECT status FROM search_jobs WHERE id = $1",
+        should_continue = await connection.fetchval(
+            """
+            SELECT status = 'RUNNING' AND accepted_count < lead_count
+            FROM search_jobs
+            WHERE id = $1
+            """,
             job_id,
         )
-    return status == "RUNNING"
+    return bool(should_continue)
 
 
 async def mark_candidate_inspecting(job_id: str, business_id: str) -> None:

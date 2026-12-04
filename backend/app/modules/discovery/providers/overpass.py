@@ -77,7 +77,8 @@ class OverpassConfig:
 
     base_url: str = "https://overpass-api.de/api/interpreter"
     fallback_urls: tuple[str, ...] = (
-        "https://overpass.kumi.systems/api/interpreter",
+        "https://lz4.overpass-api.de/api/interpreter",
+        "https://z.overpass-api.de/api/interpreter",
         "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
     )
     timeout_seconds: float = 25.0
@@ -87,7 +88,7 @@ class OverpassConfig:
     max_results_per_query: int = 100
     min_request_interval_seconds: float = 1.0
     user_agent: str = "CodeCelixLeadFinderDiscovery/1.0 (+https://codecelix.com)"
-    max_attempts: int = 3
+    max_attempts: int = 4
     retry_base_delay: float = 0.5
     retry_max_delay: float = 4.0
     retry_jitter: float = 0.1
@@ -338,6 +339,15 @@ class OverpassProvider(DiscoveryProvider):
             if err.retryable:
                 self._advance_endpoint()
             raise err
+
+        content_type = (response.headers.get("content-type") or "").lower()
+        if "text/html" in content_type or "xml" in content_type:
+            self._advance_endpoint()
+            raise ProviderTransientError(
+                "Overpass mirror returned an HTML/XML error page instead of JSON",
+                provider=_PROVIDER_NAME,
+                status_code=response.status_code,
+            )
 
         try:
             payload = response.json()
