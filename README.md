@@ -102,6 +102,16 @@ npm run start
 ```
 Open [http://localhost:3000](http://localhost:3000) in your browser.
 
+### Optional: Run Full Stack with Docker Compose
+If you have Docker Desktop / Docker Engine installed and prefer containers over the 5 local terminals:
+```bash
+docker compose -f backend/docker/docker-compose.yml up --build
+```
+In another terminal, load the GeoNames city catalog once PostgreSQL is healthy:
+```bash
+docker compose -f backend/docker/docker-compose.yml exec api python -m app.modules.market.geonames_loader
+```
+
 ---
 
 ### 4. Verification, Tests & Build Commands
