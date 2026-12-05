@@ -206,6 +206,14 @@ export default function JobProgressView({ jobId }: Props) {
     saveLastSearch(nextRecord);
   }, [job, jobId]);
 
+  useEffect(() => {
+    if (!job) return;
+    const nicheLabel = job.niche ? (NICHE_LABELS[job.niche] ?? job.niche) : "Scan";
+    const countryLabel = job.country ? (COUNTRY_LABELS[job.country] ?? job.country) : "";
+    const scope = countryLabel ? `${nicheLabel} · ${countryLabel}` : nicheLabel;
+    document.title = `${scope} (${job.accepted_count}/${job.lead_count}) | CodeCelix Lead Finder`;
+  }, [job]);
+
   const handleCancel = async () => {
     setCancelBusy(true);
     setActionError(null);

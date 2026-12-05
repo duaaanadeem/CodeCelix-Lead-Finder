@@ -21,6 +21,8 @@ from app.modules.identity.schemas import (
     ForgotPasswordResponse,
     ResetPasswordRequest,
     ChangePasswordRequest,
+    VerifyEmailRequest,
+    ResendVerificationRequest,
     StatusMessageResponse,
 )
 
@@ -148,6 +150,24 @@ async def logout_all(
     return {"status": "ok", "message": "All sessions terminated"}
 
 
+@router.post("/verify-email", response_model=StatusMessageResponse)
+async def verify_email(
+    req: VerifyEmailRequest,
+    conn: asyncpg.Connection = Depends(get_db),
+):
+    await service.verify_email_with_token(conn=conn, raw_token=req.token)
+    return StatusMessageResponse(message="Email verified successfully. You can sign in now.")
+
+
+@router.post("/resend-verification", response_model=StatusMessageResponse)
+async def resend_verification(
+    req: ResendVerificationRequest,
+    conn: asyncpg.Connection = Depends(get_db),
+):
+    message = await service.resend_verification_email(conn=conn, email=req.email)
+    return StatusMessageResponse(message=message)
+
+
 @router.get("/me", response_model=UserResponse)
 async def me(current_user: dict = Depends(get_current_user)):
     return UserResponse(
@@ -156,6 +176,7 @@ async def me(current_user: dict = Depends(get_current_user)):
         full_name=current_user["full_name"],
         role=current_user["role"],
         is_active=current_user["is_active"],
+        email_verified=bool(current_user.get("email_verified_at")),
         daily_lead_cap=current_user["daily_lead_cap"],
         created_at=current_user["created_at"],
     )

@@ -88,6 +88,7 @@ async def test_cookie_authentication_flow():
                 "full_name": "Cookie Tester",
             })
             assert reg_res.status_code == 201
+            assert reg_res.json()["daily_lead_cap"] == 500
             client.cookies.clear()
 
             # 1. Login with newly registered user
@@ -138,6 +139,7 @@ async def test_refresh_cookie_path_works_behind_api_proxy():
                 "full_name": "Cookie Path Tester",
             })
             assert reg_res.status_code == 201
+            assert reg_res.json()["daily_lead_cap"] == 500
             client.cookies.clear()
 
             login_res = await client.post("/v1/auth/login", json={
@@ -286,9 +288,11 @@ async def test_quota_audit_usage_storage_and_admin_mounts():
     assert "/v1/admin/chatbot-signatures" in openapi_paths
     assert "/v1/evidence/{file_name}" in openapi_paths
 
-    email = f"quota-{uuid.uuid4().hex[:8]}@codecelix.com"
+    email = f"quota-admin-{uuid.uuid4().hex[:8]}@codecelix.com"
+    regular_email = f"quota-user-{uuid.uuid4().hex[:8]}@codecelix.com"
     created_file: Path | None = None
     user_id: str | None = None
+    regular_user_id: str | None = None
 
     await init_db_pool()
     try:
@@ -296,7 +300,7 @@ async def test_quota_audit_usage_storage_and_admin_mounts():
             row = await conn.fetchrow(
                 """
                 insert into users (email, password_hash, full_name, role, daily_lead_cap)
-                values ($1, $2, 'Quota Admin', 'admin', 30)
+                values ($1, $2, 'Quota Admin', 'admin', null)
                 returning id::text
                 """,
                 email,
@@ -304,8 +308,22 @@ async def test_quota_audit_usage_storage_and_admin_mounts():
             )
             user_id = row["id"]
 
-            # 1. Quota check works against v_user_daily_usage without active jobs
-            assert await check_user_quota(conn, user_id, 20) == 30
+            # Admins are unlimited regardless of requested lead count
+            assert await check_user_quota(conn, user_id, 5000) >= 5000
+
+            reg_row = await conn.fetchrow(
+                """
+                insert into users (email, password_hash, full_name, role, daily_lead_cap)
+                values ($1, $2, 'Quota Regular User', 'user', 30)
+                returning id::text
+                """,
+                regular_email,
+                hash_password("QuotaPass123!"),
+            )
+            regular_user_id = reg_row["id"]
+
+            # 1. Quota check enforces per-user daily cap on non-admin users
+            assert await check_user_quota(conn, regular_user_id, 20) == 30
 
             # Insert an active QUEUED job consuming 20 of 30 leads today
             await conn.execute(
@@ -313,11 +331,11 @@ async def test_quota_audit_usage_storage_and_admin_mounts():
                 insert into search_jobs (user_id, country, niche, lead_count, status)
                 values ($1, 'AE', 'REAL_ESTATE', 20, 'QUEUED')
                 """,
-                user_id,
+                regular_user_id,
             )
-            assert await check_user_quota(conn, user_id, 10) == 10
+            assert await check_user_quota(conn, regular_user_id, 10) == 10
             with pytest.raises(QuotaExceededError):
-                await check_user_quota(conn, user_id, 11)
+                await check_user_quota(conn, regular_user_id, 11)
 
             # 2. write_audit & record_usage write cleanly to audit_log & provider_usage
             await write_audit(
@@ -378,6 +396,9 @@ async def test_quota_audit_usage_storage_and_admin_mounts():
         if created_file and created_file.exists():
             created_file.unlink()
         async with get_db_pool().acquire() as conn:
+            if regular_user_id:
+                await conn.execute("delete from search_jobs where user_id = $1", regular_user_id)
+                await conn.execute("delete from users where id = $1", regular_user_id)
             if user_id:
                 await conn.execute("delete from search_jobs where user_id = $1", user_id)
                 await conn.execute("delete from audit_log where actor_user_id = $1", user_id)
@@ -387,4 +408,74 @@ async def test_quota_audit_usage_storage_and_admin_mounts():
                 "delete from provider_usage where provider = 'google_places' and job_id is null"
             )
         invalidate_limits_cache()
+        await close_db_pool()
+
+
+@pytest.mark.asyncio
+async def test_email_verification_register_block_verify_and_login_flow(monkeypatch: pytest.MonkeyPatch):
+    import uuid
+    from app.core.config import settings
+    from app.core.db import get_db_pool
+    from app.modules.identity import service as identity_service
+
+    sent_tokens: list[tuple[str, str]] = []
+
+    async def fake_send_verification(to_email: str, full_name: str | None, raw_token: str) -> None:
+        del full_name
+        sent_tokens.append((to_email, raw_token))
+
+    monkeypatch.setattr(settings, "REQUIRE_EMAIL_VERIFICATION", True)
+    monkeypatch.setattr(settings, "SMTP_USERNAME", "mailer@gmail.com")
+    monkeypatch.setattr(settings, "SMTP_PASSWORD", "test-app-pass")
+    monkeypatch.setattr(identity_service, "send_verification_email", fake_send_verification)
+
+    email = f"verify-{uuid.uuid4().hex[:8]}@codecelix.com"
+    password = "VerifyPass123!"
+
+    await init_db_pool()
+    try:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            reg_res = await client.post("/v1/auth/register", json={
+                "email": email,
+                "password": password,
+                "full_name": "Verify Tester",
+            })
+            assert reg_res.status_code == 201
+            assert reg_res.json()["email_verified"] is False
+            assert len(sent_tokens) == 1
+            first_token = sent_tokens[0][1]
+
+            blocked_login = await client.post("/v1/auth/login", json={
+                "email": email,
+                "password": password,
+            })
+            assert blocked_login.status_code == 403
+            assert blocked_login.json()["code"] == "EMAIL_NOT_VERIFIED"
+
+            resend_res = await client.post("/v1/auth/resend-verification", json={"email": email})
+            assert resend_res.status_code == 200
+            assert len(sent_tokens) == 2
+            second_token = sent_tokens[1][1]
+            assert second_token != first_token
+
+            stale_verify = await client.post("/v1/auth/verify-email", json={"token": first_token})
+            assert stale_verify.status_code == 400
+            assert stale_verify.json()["code"] == "INVALID_VERIFICATION_TOKEN"
+
+            ok_verify = await client.post("/v1/auth/verify-email", json={"token": second_token})
+            assert ok_verify.status_code == 200
+
+            reused_verify = await client.post("/v1/auth/verify-email", json={"token": second_token})
+            assert reused_verify.status_code == 400
+
+            good_login = await client.post("/v1/auth/login", json={
+                "email": email,
+                "password": password,
+            })
+            assert good_login.status_code == 200
+            assert good_login.json()["user"]["email_verified"] is True
+            assert "access_token" in good_login.cookies
+    finally:
+        async with get_db_pool().acquire() as conn:
+            await conn.execute("delete from users where email = $1", email)
         await close_db_pool()

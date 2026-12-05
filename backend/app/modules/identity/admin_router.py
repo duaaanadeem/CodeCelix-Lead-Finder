@@ -80,6 +80,7 @@ async def get_all_users(
             full_name=r["full_name"],
             role=r["role"],
             is_active=r["is_active"],
+            email_verified=r["email_verified_at"] is not None,
             daily_lead_cap=r["daily_lead_cap"],
             created_at=r["created_at"],
         )

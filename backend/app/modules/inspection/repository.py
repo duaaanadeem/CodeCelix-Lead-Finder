@@ -152,13 +152,32 @@ async def load_chatbot_signatures() -> list[VendorMatch]:
 
 
 async def is_job_running(job_id: str) -> bool:
-    """Return True if the search job is RUNNING and still needs more leads."""
+    """Return True if job is RUNNING, needs leads, and owner is within daily quota."""
     async with get_db_pool().acquire() as connection:
         should_continue = await connection.fetchval(
             """
-            SELECT status = 'RUNNING' AND accepted_count < lead_count
-            FROM search_jobs
-            WHERE id = $1
+            SELECT j.status = 'RUNNING'
+               AND j.accepted_count < j.lead_count
+               AND (
+                   u.role = 'admin'
+                   OR COALESCE(
+                       (
+                           SELECT SUM(sj.accepted_count)
+                           FROM search_jobs sj
+                           WHERE sj.user_id = u.id
+                             AND sj.status <> 'FAILED'
+                             AND (sj.created_at AT TIME ZONE 'UTC')::date = (NOW() AT TIME ZONE 'UTC')::date
+                       ),
+                       0
+                   ) < COALESCE(
+                       u.daily_lead_cap,
+                       (SELECT (value #>> '{}')::int FROM app_limits WHERE key = 'daily_lead_cap_per_user'),
+                       500
+                   )
+               )
+            FROM search_jobs j
+            JOIN users u ON u.id = j.user_id
+            WHERE j.id = $1
             """,
             job_id,
         )

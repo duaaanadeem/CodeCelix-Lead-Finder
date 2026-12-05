@@ -5,9 +5,16 @@ OWNER: Muhammad Ali (Database & Auth)
 """
 
 from datetime import datetime, timezone, timedelta
+import logging
 import secrets
 import asyncpg
 from app.core.config import settings
+from app.core.limits import get_limit
+from app.core.mailer import (
+    is_smtp_configured,
+    send_password_reset_email,
+    send_verification_email,
+)
 from app.core.errors import (
     AppError,
     InvalidCredentialsError,
@@ -36,6 +43,7 @@ def _to_user_response(user: asyncpg.Record) -> UserResponse:
         full_name=user["full_name"],
         role=user["role"],
         is_active=user["is_active"],
+        email_verified=user["email_verified_at"] is not None,
         daily_lead_cap=user["daily_lead_cap"],
         created_at=user["created_at"],
     )
@@ -70,6 +78,10 @@ async def _issue_user_session(
     return tokens, _to_user_response(user)
 
 
+EMAIL_VERIFY_TTL_HOURS = 24
+logger = logging.getLogger(__name__)
+
+
 async def register_user(
     conn: asyncpg.Connection,
     email: str,
@@ -82,7 +94,60 @@ async def register_user(
         raise AppError("EMAIL_ALREADY_EXISTS", "A user with this email already exists", 409)
 
     hashed_pw = hash_password(password)
-    user = await repository.create_user(conn, email, hashed_pw, full_name, role)
+    initial_cap: int | None = None
+    if role != "admin":
+        initial_cap = int(await get_limit("daily_lead_cap_per_user", default=500, conn=conn))
+
+    if not settings.REQUIRE_EMAIL_VERIFICATION:
+        user = await repository.create_user(
+            conn,
+            email,
+            hashed_pw,
+            full_name,
+            role,
+            email_verified=True,
+            daily_lead_cap=initial_cap,
+        )
+        return _to_user_response(user)
+
+    if not is_smtp_configured():
+        raise AppError(
+            "EMAIL_SERVICE_UNAVAILABLE",
+            "Email verification is enabled, but SMTP is not configured.",
+            503,
+        )
+
+    raw_token = secrets.token_urlsafe(32)
+    token_hash = hash_token(raw_token)
+    expires_at = datetime.now(timezone.utc) + timedelta(hours=EMAIL_VERIFY_TTL_HOURS)
+
+    async with conn.transaction():
+        user = await repository.create_user(
+            conn,
+            email,
+            hashed_pw,
+            full_name,
+            role,
+            email_verified=False,
+            daily_lead_cap=initial_cap,
+        )
+        await repository.create_action_token(
+            conn,
+            user_id=str(user["id"]),
+            purpose="EMAIL_VERIFY",
+            token_hash=token_hash,
+            expires_at=expires_at,
+        )
+        try:
+            await send_verification_email(user["email"], user["full_name"], raw_token)
+        except Exception as exc:
+            logger.warning("Failed to send verification email to %s: %s", email, exc)
+            raise AppError(
+                "EMAIL_DELIVERY_FAILED",
+                "Could not send verification email. Please check the email address and try again.",
+                502,
+            )
+
     return _to_user_response(user)
 
 
@@ -113,10 +178,78 @@ async def login_user(
     if not user["is_active"]:
         raise AppError("ACCOUNT_INACTIVE", "Your account is disabled", 403)
 
+    if settings.REQUIRE_EMAIL_VERIFICATION and user["email_verified_at"] is None:
+        raise AppError(
+            "EMAIL_NOT_VERIFIED",
+            "Please verify your email address before signing in. Check your inbox or request a new verification link.",
+            403,
+        )
+
     # Success: reset failed logins
     await repository.reset_failed_logins(conn, str(user["id"]))
 
     return await _issue_user_session(conn, user)
+
+
+async def verify_email_with_token(conn: asyncpg.Connection, raw_token: str) -> None:
+    """Verify user email address using a one-time EMAIL_VERIFY token."""
+    token_hash = hash_token(raw_token)
+    record = await repository.get_action_token_by_hash(conn, "EMAIL_VERIFY", token_hash)
+    now = datetime.now(timezone.utc)
+
+    if not record or record["used_at"] is not None or record["expires_at"] <= now:
+        raise AppError("INVALID_VERIFICATION_TOKEN", "Verification link is invalid or has expired", 400)
+
+    user_id = str(record["user_id"])
+    user = await repository.get_user_by_id(conn, user_id)
+    if not user or not user["is_active"]:
+        raise AppError("ACCOUNT_INACTIVE", "Your account is disabled", 403)
+
+    async with conn.transaction():
+        consumed = await repository.mark_action_token_used(conn, str(record["id"]))
+        if not consumed:
+            raise AppError("INVALID_VERIFICATION_TOKEN", "Verification link has already been used", 400)
+        await repository.mark_email_verified(conn, user_id)
+
+
+async def resend_verification_email(conn: asyncpg.Connection, email: str) -> str:
+    """Re-send a 24-hour verification email when the account exists and is unverified."""
+    generic_message = "If an unverified account with that email exists, a new verification link has been sent."
+    user = await repository.get_user_by_email(conn, email)
+    if not user or not user["is_active"] or user["email_verified_at"] is not None:
+        return generic_message
+
+    if not is_smtp_configured():
+        raise AppError(
+            "EMAIL_SERVICE_UNAVAILABLE",
+            "Email delivery is currently unavailable because SMTP is not configured.",
+            503,
+        )
+
+    raw_token = secrets.token_urlsafe(32)
+    token_hash = hash_token(raw_token)
+    expires_at = datetime.now(timezone.utc) + timedelta(hours=EMAIL_VERIFY_TTL_HOURS)
+
+    async with conn.transaction():
+        await repository.invalidate_action_tokens(conn, str(user["id"]), "EMAIL_VERIFY")
+        await repository.create_action_token(
+            conn,
+            user_id=str(user["id"]),
+            purpose="EMAIL_VERIFY",
+            token_hash=token_hash,
+            expires_at=expires_at,
+        )
+        try:
+            await send_verification_email(user["email"], user["full_name"], raw_token)
+        except Exception as exc:
+            logger.warning("Failed to resend verification email to %s: %s", email, exc)
+            raise AppError(
+                "EMAIL_DELIVERY_FAILED",
+                "Could not send verification email. Please try again shortly.",
+                502,
+            )
+
+    return generic_message
 
 
 async def refresh_session(
@@ -236,6 +369,18 @@ async def request_password_reset(
             token_hash=token_hash,
             expires_at=expires_at,
         )
+
+    if is_smtp_configured():
+        try:
+            await send_password_reset_email(user["email"], user["full_name"], raw_token)
+        except Exception as exc:
+            logger.warning("Failed to send password reset email to %s: %s", email, exc)
+            raise AppError(
+                "EMAIL_DELIVERY_FAILED",
+                "Could not send password reset email. Please try again shortly.",
+                502,
+            )
+        return generic_message, None
 
     dev_token = raw_token if settings.ENVIRONMENT != "production" else None
     return generic_message, dev_token

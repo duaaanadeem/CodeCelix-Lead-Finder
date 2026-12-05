@@ -86,7 +86,7 @@ class _StatefulE2EConn:
 
     async def fetchrow(self, sql: str, *args):
         q = " ".join(sql.split())
-        if "SELECT lead_count, accepted_count, filters, status FROM search_jobs" in q:
+        if "lead_count, accepted_count, filters, status FROM search_jobs" in q:
             return {
                 "lead_count": self.state.lead_count,
                 "accepted_count": self.state.accepted_count,
@@ -99,7 +99,7 @@ class _StatefulE2EConn:
         if "FROM inspections WHERE id = $1 AND business_id = $2" in q:
             insp = self.state.inspections.get(args[0])
             return insp if insp and insp["business_id"] == args[1] else None
-        if "SELECT status, lead_count, accepted_count, discovery_state FROM search_jobs" in q:
+        if "status, lead_count, accepted_count, discovery_state FROM search_jobs" in q:
             return {
                 "status": self.state.job_status,
                 "lead_count": self.state.lead_count,

@@ -7,6 +7,7 @@ export interface AuthUser {
   full_name: string | null;
   role: "admin" | "user";
   is_active: boolean;
+  email_verified?: boolean;
   daily_lead_cap: number | null;
   created_at: string;
 }
@@ -19,6 +20,16 @@ export interface ForgotPasswordResult {
 export interface StatusMessageResult {
   status: string;
   message: string;
+}
+
+export function getApiErrorCode(error: unknown): string | null {
+  if (axios.isAxiosError(error)) {
+    const data = error.response?.data as { code?: unknown } | undefined;
+    if (typeof data?.code === "string" && data.code.trim()) {
+      return data.code;
+    }
+  }
+  return null;
 }
 
 export function getApiErrorMessage(error: unknown, fallback: string): string {
@@ -104,6 +115,16 @@ export async function resetPasswordWithToken(input: {
 }): Promise<StatusMessageResult> {
   const { data } = await api.post<StatusMessageResult>("/auth/reset-password", input);
   clearStoredAuthTokens();
+  return data;
+}
+
+export async function verifyEmailWithToken(token: string): Promise<StatusMessageResult> {
+  const { data } = await api.post<StatusMessageResult>("/auth/verify-email", { token });
+  return data;
+}
+
+export async function resendVerificationEmail(email: string): Promise<StatusMessageResult> {
+  const { data } = await api.post<StatusMessageResult>("/auth/resend-verification", { email });
   return data;
 }
 

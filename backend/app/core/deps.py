@@ -52,7 +52,7 @@ async def get_current_user(
 
     user = await conn.fetchrow(
         """
-        select id, email, full_name, role, is_active, token_version, daily_lead_cap, locked_until, created_at
+        select id, email, full_name, role, is_active, email_verified_at, token_version, daily_lead_cap, locked_until, created_at
         from users
         where id = $1
         """,

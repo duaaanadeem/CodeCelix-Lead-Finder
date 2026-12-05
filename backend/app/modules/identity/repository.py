@@ -40,17 +40,32 @@ async def create_user(
     password_hash: str,
     full_name: str | None = None,
     role: str = "user",
+    email_verified: bool = False,
+    daily_lead_cap: int | None = None,
 ) -> asyncpg.Record:
     return await conn.fetchrow(
         """
-        insert into users (email, password_hash, full_name, role)
-        values ($1, $2, $3, $4)
-        returning id, email, full_name, role, is_active, daily_lead_cap, created_at
+        insert into users (email, password_hash, full_name, role, email_verified_at, daily_lead_cap)
+        values ($1, $2, $3, $4, case when $5 then now() else null end, $6)
+        returning id, email, full_name, role, is_active, email_verified_at, daily_lead_cap, created_at
         """,
         email,
         password_hash,
         full_name,
         role,
+        email_verified,
+        daily_lead_cap,
+    )
+
+
+async def mark_email_verified(conn: asyncpg.Connection, user_id: str) -> None:
+    await conn.execute(
+        """
+        update users
+        set email_verified_at = coalesce(email_verified_at, now())
+        where id = $1
+        """,
+        user_id,
     )
 
 
@@ -192,7 +207,7 @@ async def update_user_daily_cap(conn: asyncpg.Connection, user_id: str, daily_ca
 async def list_users(conn: asyncpg.Connection, limit: int = 50, offset: int = 0) -> list[asyncpg.Record]:
     return await conn.fetch(
         """
-        select id, email, full_name, role, is_active, daily_lead_cap, created_at
+        select id, email, full_name, role, is_active, email_verified_at, daily_lead_cap, created_at
         from users
         order by created_at desc
         limit $1 offset $2
