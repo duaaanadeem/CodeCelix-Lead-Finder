@@ -9,6 +9,7 @@ import EvidenceDrawer from "@/components/EvidenceDrawer";
 import ExportButtons from "@/components/ExportButtons";
 import FilterBar from "@/components/FilterBar";
 import { Lead, SearchJob } from "@/types/lead";
+import { COUNTRY_LABELS, NICHE_LABELS } from "@/lib/search-data";
 import { Users, Eye, CheckCircle, AlertTriangle, ArrowLeft } from "lucide-react";
 
 function DashboardContent() {
@@ -49,6 +50,14 @@ function DashboardContent() {
     }
     if (jobId) load();
   }, [jobId]);
+
+  useEffect(() => {
+    if (!job) return;
+    const nicheLabel = job.niche ? (NICHE_LABELS[job.niche] ?? job.niche) : "Leads";
+    const countryLabel = job.country ? (COUNTRY_LABELS[job.country] ?? job.country) : "";
+    const scope = countryLabel ? `${nicheLabel} · ${countryLabel}` : nicheLabel;
+    document.title = `Results · ${scope} | CodeCelix Lead Finder`;
+  }, [job]);
 
   const filteredLeads = useMemo(() => {
     let result = [...leads];

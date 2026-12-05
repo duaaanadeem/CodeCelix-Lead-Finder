@@ -1,5 +1,10 @@
+import type { Metadata } from "next";
 import AdminShell from "@/components/admin/AdminShell";
 import ChatbotSignaturesView from "@/components/admin/ChatbotSignaturesView";
+
+export const metadata: Metadata = {
+  title: "Admin · Chatbot Signatures",
+};
 
 export default function AdminSignaturesPage() {
   return (

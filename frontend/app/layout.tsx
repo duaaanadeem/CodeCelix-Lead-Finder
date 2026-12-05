@@ -13,7 +13,10 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "CodeCelix Lead Finder",
+  title: {
+    default: "CodeCelix Lead Finder",
+    template: "%s | CodeCelix Lead Finder",
+  },
   description: "Find businesses that publish WhatsApp but do not use chatbots.",
 };
 

@@ -1,5 +1,10 @@
+import type { Metadata } from "next";
 import AuthGuard from "@/components/auth/AuthGuard";
 import SearchForm from "@/components/search/SearchForm";
+
+export const metadata: Metadata = {
+  title: "New Search",
+};
 
 export default function Home() {
   return (

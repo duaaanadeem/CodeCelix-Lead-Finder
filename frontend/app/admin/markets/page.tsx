@@ -1,5 +1,10 @@
+import type { Metadata } from "next";
 import AdminShell from "@/components/admin/AdminShell";
 import MarketsConfigView from "@/components/admin/MarketsConfigView";
+
+export const metadata: Metadata = {
+  title: "Admin · Markets & Districts",
+};
 
 export default function AdminMarketsPage() {
   return (

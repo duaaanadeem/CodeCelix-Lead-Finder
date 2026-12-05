@@ -1,5 +1,10 @@
+import type { Metadata } from "next";
 import AdminShell from "@/components/admin/AdminShell";
 import CostsDashboardView from "@/components/admin/CostsDashboardView";
+
+export const metadata: Metadata = {
+  title: "Admin · Costs",
+};
 
 export default function AdminCostsPage() {
   return (
