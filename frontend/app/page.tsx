@@ -3,7 +3,7 @@ import AuthGuard from "@/components/auth/AuthGuard";
 import SearchForm from "@/components/search/SearchForm";
 
 export const metadata: Metadata = {
-  title: "New Search",
+  title: "New Search | CodeCelix Lead Finder",
 };
 
 export default function Home() {
